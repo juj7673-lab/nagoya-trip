@@ -1,0 +1,1060 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>TICKR 시세 터미널</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<style>
+/* Layout: terminal chrome — top bar with data-source lights, command line, quote board left, detail panel right; stacks on phones. Single dark look by design. */
+:root {
+  --bg: #07090b;
+  --panel: #0d1114;
+  --line: #1c252b;
+  --fg: #d7dde0;
+  --dim: #6f7f88;
+  --amber: #ffa028;
+  --amber-ink: #1a0f00;
+  --up: #3ddc84;
+  --down: #ff4f5e;
+  --up-bg: rgba(61, 220, 132, .28);
+  --down-bg: rgba(255, 79, 94, .28);
+  --sel: #182229;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  color-scheme: dark;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+:root.kr { --up: #ff4f5e; --down: #4d8dff; --up-bg: rgba(255, 79, 94, .28); --down-bg: rgba(77, 141, 255, .3); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 13px/1.4 var(--mono);
+  font-variant-numeric: tabular-nums;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; gap: 8px;
+}
+button { font: inherit; color: inherit; }
+a { color: var(--amber); }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+
+/* top bar */
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.brand { background: var(--amber); color: var(--amber-ink); font-weight: 600; padding: 2px 8px; letter-spacing: .08em; }
+.views { display: flex; gap: 4px; }
+.clocks { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dim); }
+.clocks b { color: var(--fg); font-weight: 500; }
+.srcs { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--dim); font-size: 11px; letter-spacing: .04em; }
+.src { display: inline-flex; align-items: center; gap: 5px; }
+.src i { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); }
+.src[data-state="live"] i { background: #3ddc84; box-shadow: 0 0 6px #3ddc84; }
+.src[data-state="poll"] i, .src[data-state="daily"] i { background: var(--amber); }
+.src[data-state="connecting"] i { background: var(--amber); animation: blink 1s steps(2) infinite; }
+.src[data-state="err"] i { background: #ff4f5e; }
+@keyframes blink { 50% { opacity: .2; } }
+
+.key {
+  background: var(--panel); border: 1px solid var(--line); padding: 3px 10px; cursor: pointer;
+  color: var(--amber); letter-spacing: .06em;
+}
+.key small { color: var(--dim); margin-left: 6px; font-family: var(--sans); letter-spacing: 0; }
+.key[aria-pressed="true"] { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
+.key[aria-pressed="true"] small { color: var(--amber-ink); }
+
+/* command line */
+.cmd { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); padding: 4px 8px; }
+.cmd label { color: var(--amber); }
+.cmd input {
+  flex: 1; min-width: 0; background: transparent; border: 0; color: var(--fg);
+  font: inherit; font-size: 16px; text-transform: uppercase; outline: none;
+}
+.cmd .go { background: #1f8a4c; color: #fff; border: 0; padding: 1px 10px; cursor: pointer; font-weight: 600; }
+.msg { color: var(--dim); min-height: 1.4em; font-family: var(--sans); font-size: 12px; }
+.msg.err { color: #ff4f5e; }
+kbd { border: 1px solid var(--line); padding: 0 4px; font-family: var(--mono); color: var(--fg); }
+
+/* settings */
+.settings { background: var(--panel); border: 1px solid var(--amber); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; font-family: var(--sans); font-size: 12px; }
+.set-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.set-row > span, .set-row > label { color: var(--dim); min-width: 110px; }
+.settings input { background: var(--bg); border: 1px solid var(--line); color: var(--fg); font: 16px var(--mono); padding: 2px 6px; flex: 1; min-width: 0; max-width: 360px; }
+.settings p { margin: 0; color: var(--dim); }
+
+/* main */
+.main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 8px; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+
+.board { min-width: 0; overflow: auto; border: 1px solid var(--line); background: var(--panel); }
+table { border-collapse: collapse; width: 100%; min-width: 780px; }
+th, td { padding: 3px 8px; text-align: right; white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 400; border-bottom: 1px solid var(--line); z-index: 1; font-size: 11px; letter-spacing: .06em; }
+th:nth-child(-n+2), td:nth-child(-n+2) { text-align: left; }
+tr.sec td { color: var(--amber); background: #11171b; font-size: 11px; letter-spacing: .1em; padding-top: 6px; border-top: 1px solid var(--line); text-align: left; }
+tr.sec td span { color: var(--dim); font-family: var(--sans); letter-spacing: 0; margin-left: 8px; }
+tr.sec td em { font-style: normal; color: var(--dim); float: right; font-family: var(--sans); letter-spacing: 0; }
+tr.keyrow td { text-align: left; color: var(--dim); font-family: var(--sans); padding-block: 8px; }
+tbody tr.q { cursor: pointer; }
+tbody tr.q:hover { background: #10181d; }
+tbody tr.q.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--amber); }
+td.code { color: var(--amber); }
+td.name { color: var(--dim); font-family: var(--sans); max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+td.last { color: #fff; font-weight: 500; }
+.up { color: var(--up); }
+.down { color: var(--down); }
+td.flash-up { animation: fu .6s ease-out; }
+td.flash-down { animation: fd .6s ease-out; }
+@keyframes fu { from { background: var(--up-bg); } to { background: transparent; } }
+@keyframes fd { from { background: var(--down-bg); } to { background: transparent; } }
+td.spark svg { display: block; }
+td.t { color: var(--dim); }
+
+/* detail */
+.detail { min-width: 0; border: 1px solid var(--line); background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.d-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.d-code { color: var(--amber); font-size: 15px; font-weight: 600; }
+.d-name { color: var(--dim); font-family: var(--sans); font-size: 12px; text-align: right; }
+.d-px { font-size: 30px; font-weight: 500; color: #fff; line-height: 1.1; }
+.d-chg { font-size: 14px; }
+.chart { width: 100%; height: 170px; display: block; }
+.stats { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 3px 10px; font-size: 12px; margin: 0; }
+.stats dt { color: var(--dim); font-family: var(--sans); }
+.stats dd { margin: 0; text-align: right; }
+.note { color: var(--dim); font-family: var(--sans); font-size: 11px; border-top: 1px solid var(--line); padding-top: 8px; margin: 0; }
+
+/* heatmap */
+.heatwrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.hbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; color: var(--dim); font-size: 12px; }
+.hbar .views { gap: 4px; }
+.heatscroll { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); position: relative; }
+.heat { position: relative; width: 100%; height: 100%; min-width: 760px; min-height: 520px; background: var(--line); font-family: var(--sans); }
+.h-sec { position: absolute; background: #12181c; }
+.h-sl, .h-il { position: absolute; left: 0; right: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.h-sl { top: 0; height: 16px; padding: 0 4px; font: 600 11px/16px var(--mono); letter-spacing: .06em; color: var(--fg); }
+.h-il { height: 12px; padding: 0 3px; font: 9px/12px var(--mono); color: var(--dim); background: #12181c; letter-spacing: .03em; }
+.tile {
+  position: absolute; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: #fff; text-shadow: 0 1px 1px rgba(0,0,0,.45); line-height: 1.1; transition: background-color .5s;
+  font-family: var(--sans);
+}
+.tile b { font-weight: 600; font-family: var(--mono); }
+.tile.hit { outline: 2px solid var(--amber); outline-offset: -2px; z-index: 2; }
+.heatmsg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--dim); font-family: var(--sans); text-align: center; padding: 16px; background: var(--bg); }
+.tip {
+  position: fixed; z-index: 20; pointer-events: none; background: #0b0f12; border: 1px solid var(--amber);
+  padding: 6px 8px; font-size: 12px; min-width: 180px; box-shadow: 0 4px 16px rgba(0,0,0,.5);
+}
+.tip .tt { color: var(--amber); font-weight: 600; font-size: 14px; }
+.tip .tp { color: var(--dim); font-family: var(--sans); font-size: 11px; }
+.tip dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; }
+.tip dt { color: var(--dim); font-family: var(--sans); } .tip dd { margin: 0; text-align: right; }
+.scale { display: flex; gap: 2px; }
+.scale span { width: 46px; text-align: center; color: #fff; padding: 1px 0; font-size: 11px; }
+.breadth b { font-weight: 500; }
+
+.foot { color: var(--dim); font-family: var(--sans); font-size: 11px; margin: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  td.flash-up, td.flash-down { animation: none; }
+  .tile { transition: none; }
+  .src[data-state="connecting"] i { animation: none; }
+}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <span class="brand">TICKR</span>
+  <div class="views" role="group" aria-label="화면 전환">
+    <button class="key" type="button" data-view="board" aria-pressed="true">BOARD<small>시세판</small></button>
+    <button class="key" type="button" data-view="heatmap" aria-pressed="false">HEATMAP<small>히트맵</small></button>
+  </div>
+  <div class="clocks" id="clocks"></div>
+  <div class="srcs" id="srcs"></div>
+  <button class="key" type="button" id="setBtn" aria-expanded="false">설정</button>
+</div>
+
+<section class="settings" id="settings" hidden>
+  <div class="set-row">
+    <label for="fhKey">Finnhub API 키</label>
+    <input id="fhKey" type="password" autocomplete="off" spellcheck="false" placeholder="미국 주식 시세용 무료 키">
+    <button class="key" type="button" id="fhSave">저장</button>
+    <button class="key" type="button" id="fhDel">삭제</button>
+  </div>
+  <p>키는 이 브라우저에만 저장되고 Finnhub 서버로만 전송돼요. 무료 키는 <a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a>에서 받을 수 있어요.</p>
+  <div class="set-row">
+    <span>색상</span>
+    <button class="key" type="button" id="colGlobal" aria-pressed="true">상승 초록 · 하락 빨강</button>
+    <button class="key" type="button" id="colKr" aria-pressed="false">상승 빨강 · 하락 파랑</button>
+  </div>
+</section>
+
+<form class="cmd" id="cmdForm" autocomplete="off">
+  <label for="cmd">&gt;</label>
+  <input id="cmd" placeholder="종목 코드 (예: BTC, ETHUSDT, AAPL, USDKRW) · HELP" spellcheck="false" autocapitalize="characters">
+  <button class="go" type="submit">GO</button>
+</form>
+<div class="msg" id="msg">행을 클릭하거나 <kbd>↑</kbd><kbd>↓</kbd>로 종목을 고르세요. <kbd>/</kbd>를 누르면 명령줄로 이동해요.</div>
+
+<div class="main" id="main">
+  <div class="board">
+    <table id="tbl">
+      <thead><tr>
+        <th>CODE</th><th>NAME</th><th>LAST</th><th>CHG</th><th>%CHG</th><th>HIGH</th><th>LOW</th><th>VALUE</th><th>TREND</th><th>TIME</th>
+      </tr></thead>
+    </table>
+  </div>
+  <aside class="detail">
+    <div class="d-head"><span class="d-code" id="dCode">—</span><span class="d-name" id="dName"></span></div>
+    <div><div class="d-px" id="dPx">—</div><div class="d-chg" id="dChg"></div></div>
+    <canvas class="chart" id="chart"></canvas>
+    <dl class="stats" id="stats"></dl>
+    <p class="note" id="dNote"></p>
+  </aside>
+</div>
+
+<section class="heatwrap" id="heatWrap" hidden>
+  <div class="hbar">
+    <div class="views" role="group" aria-label="히트맵 종류">
+      <button class="key" type="button" data-hm="crypto" aria-pressed="true">CRYPTO<small>업비트</small></button>
+      <button class="key" type="button" data-hm="us" aria-pressed="false">US<small>미국 주식</small></button>
+    </div>
+    <span id="hDesc"></span>
+    <div class="scale" id="scale"></div>
+    <span class="breadth" id="breadth"></span>
+  </div>
+  <div class="heatscroll">
+    <div class="heat" id="heat"></div>
+    <div class="heatmsg" id="heatMsg" hidden></div>
+  </div>
+</section>
+<div class="tip" id="tip" hidden></div>
+
+<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 미국 주식 Finnhub(키 입력 시). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
+
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} },
+  };
+  const dec = new TextDecoder();
+
+  async function getJSON(url, ms = 10000) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), ms);
+    try {
+      const r = await fetch(url, { signal: ac.signal });
+      if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; throw e; }
+      return await r.json();
+    } finally { clearTimeout(t); }
+  }
+  async function getFirst(urls) {
+    let err;
+    for (const u of urls) { try { return await getJSON(u); } catch (e) { err = e; } }
+    throw err;
+  }
+
+  // ---------- formatting ----------
+  function autoDp(v, cur) {
+    const a = Math.abs(v || 0);
+    if (cur === 'KRW') return a >= 100 ? 0 : a >= 1 ? 2 : 4;
+    return a >= 100 ? 2 : a >= 1 ? 4 : 6;
+  }
+  const num = (v, dp) => v == null || !isFinite(v) ? '—' : v.toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  const px = (q, v) => num(v, q.dp ?? autoDp(v ?? q.last, q.cur));
+  const sgn = v => v > 0 ? '+' : '';
+  const fmtPct = p => p == null || !isFinite(p) ? '—' : sgn(p) + p.toFixed(2) + '%';
+  function fmtVal(v, cur) {
+    if (!v) return '—';
+    if (cur === 'KRW') {
+      if (v >= 1e12) return (v / 1e12).toFixed(2) + '조';
+      if (v >= 1e8) return Math.round(v / 1e8).toLocaleString() + '억';
+      return Math.round(v / 1e4).toLocaleString() + '만';
+    }
+    if (v >= 1e12) return '$' + (v / 1e12).toFixed(2) + 'T';
+    if (v >= 1e9) return '$' + (v / 1e9).toFixed(2) + 'B';
+    if (v >= 1e6) return '$' + (v / 1e6).toFixed(1) + 'M';
+    return '$' + Math.round(v).toLocaleString();
+  }
+  const hms = t => t ? new Date(t).toLocaleTimeString('en-GB', { hour12: false }) : '—';
+  const cls = v => v == null ? '' : v >= 0 ? 'up' : 'down';
+
+  // ---------- data sources ----------
+  const SRC = {
+    upbit: { label: 'UPBIT', state: 'connecting', note: '' },
+    binance: { label: 'BINANCE', state: 'connecting', note: '' },
+    fx: { label: 'FX', state: 'connecting', note: '' },
+    finnhub: { label: 'FINNHUB', state: 'off', note: '키 없음' },
+  };
+  const STATE_KO = { live: '실시간 연결됨', poll: '주기적 조회 중', daily: '하루 1회 갱신', connecting: '연결 중', err: '연결 실패', off: '꺼짐' };
+  function renderSrc() {
+    const el = $('srcs');
+    el.textContent = '';
+    for (const k of Object.keys(SRC)) {
+      const s = SRC[k], sp = document.createElement('span');
+      sp.className = 'src'; sp.dataset.state = s.state;
+      sp.title = STATE_KO[s.state] + (s.note ? ' · ' + s.note : '');
+      sp.append(document.createElement('i'), s.label);
+      el.appendChild(sp);
+    }
+  }
+  function setSrc(k, state, note = '') { SRC[k].state = state; SRC[k].note = note; renderSrc(); }
+  renderSrc();
+
+  // ---------- instruments ----------
+  const SECTIONS = [
+    { id: 'UPBIT', label: 'CRYPTO · KRW', ko: '업비트 원화마켓 · 24시간 거래대금 상위 15' },
+    { id: 'BINANCE', label: 'CRYPTO · USDT', ko: '바이낸스 · 24시간 기준' },
+    { id: 'KIMP', label: 'KIMCHI PREMIUM', ko: '업비트 원화가 ÷ (바이낸스 달러가 × 원/달러 환율) − 1' },
+    { id: 'FX', label: 'CURNCY', ko: '환율 · 하루 1회 갱신' },
+    { id: 'US', label: 'US EQUITY', ko: '미국 주식 · Finnhub · 전일 종가 대비' },
+  ];
+  const inst = new Map();
+  const dirty = new Set();
+  function mk(id, o) {
+    const q = Object.assign({ id, last: null, prev: null, chg: null, pct: null, hi: null, lo: null, val: null, hist: [], time: null, dir: 0, row: null }, o);
+    inst.set(id, q);
+    return q;
+  }
+  function pushHist(q, p, t) {
+    const m = Math.floor((t || Date.now()) / 60000), h = q.hist;
+    if (h.length && h[h.length - 1].m === m) h[h.length - 1].p = p;
+    else if (!h.length || m > h[h.length - 1].m) { h.push({ m, p }); if (h.length > 300) h.shift(); }
+  }
+  function upd(q, f, t) {
+    const old = q.last;
+    Object.assign(q, f);
+    if (q.last != null) {
+      if (q.prev) { q.chg = q.last - q.prev; q.pct = q.chg / q.prev * 100; }
+      if (q.hi != null && q.last > q.hi) q.hi = q.last;
+      if (q.lo != null && q.last < q.lo) q.lo = q.last;
+      pushHist(q, q.last, t);
+    }
+    q.time = t || Date.now();
+    if (old != null && q.last !== old) q.dir = q.last > old ? 1 : -1;
+    dirty.add(q);
+  }
+  function seedHist(q, pts) { // pts ascending [{m,p}]
+    if (!pts.length) return;
+    const lastM = pts[pts.length - 1].m;
+    q.hist = pts.concat(q.hist.filter(h => h.m > lastM)).slice(-300);
+    q.seeded = true;
+    dirty.add(q);
+  }
+
+  // ---------- table ----------
+  const table = $('tbl'), secBody = {}, secNote = {};
+  for (const s of SECTIONS) {
+    const tb = document.createElement('tbody');
+    tb.dataset.sec = s.id;
+    const tr = document.createElement('tr'); tr.className = 'sec';
+    const td = document.createElement('td'); td.colSpan = 10;
+    td.append(s.label);
+    const sp = document.createElement('span'); sp.textContent = s.ko; td.append(sp);
+    const em = document.createElement('em'); td.append(em); secNote[s.id] = em;
+    tr.append(td); tb.append(tr); table.append(tb); secBody[s.id] = tb;
+  }
+  function addRow(q) {
+    const r = document.createElement('tr');
+    r.className = 'q';
+    r.innerHTML = '<td class="code"></td><td class="name"></td><td class="last"></td><td class="chg"></td><td class="pct"></td><td class="hi"></td><td class="lo"></td><td class="val"></td><td class="spark"><svg width="84" height="20" viewBox="0 0 84 20"><polyline fill="none" stroke-width="1.2" points=""/></svg></td><td class="t"></td>';
+    const c = r.children;
+    c[0].textContent = q.code; c[1].textContent = q.name; c[1].title = q.name;
+    r.addEventListener('click', () => select(q.id));
+    secBody[q.sec].appendChild(r);
+    q.row = { tr: r, last: c[2], chg: c[3], pct: c[4], hi: c[5], lo: c[6], val: c[7], line: c[8].querySelector('polyline'), t: c[9] };
+    paintRow(q);
+  }
+  function paintRow(q) {
+    const r = q.row;
+    if (q.sec === 'KIMP') {
+      r.last.textContent = fmtPct(q.last);
+      r.last.className = 'last ' + cls(q.last);
+      r.chg.textContent = q.krw != null ? num(q.krw, autoDp(q.krw, 'KRW')) : '—';
+      r.pct.textContent = '—';
+      r.hi.textContent = q.conv != null ? num(q.conv, autoDp(q.conv, 'KRW')) : '—';
+      r.lo.textContent = '—'; r.val.textContent = '—';
+    } else {
+      r.last.textContent = px(q, q.last);
+      r.chg.textContent = q.chg == null ? '—' : sgn(q.chg) + px(q, q.chg);
+      r.pct.textContent = fmtPct(q.pct);
+      r.chg.className = 'chg ' + cls(q.chg); r.pct.className = 'pct ' + cls(q.pct);
+      r.hi.textContent = px(q, q.hi); r.lo.textContent = px(q, q.lo);
+      r.val.textContent = fmtVal(q.val, q.cur);
+    }
+    r.t.textContent = hms(q.time);
+    const pts = q.hist.slice(-60).map(h => h.p);
+    if (pts.length > 1) {
+      const mn = Math.min(...pts), mx = Math.max(...pts), rg = mx - mn || 1;
+      r.line.setAttribute('points', pts.map((p, i) => `${(i / (pts.length - 1) * 82 + 1).toFixed(1)},${(18 - (p - mn) / rg * 16).toFixed(1)}`).join(' '));
+      r.line.setAttribute('stroke', pts[pts.length - 1] >= pts[0] ? 'var(--up)' : 'var(--down)');
+    }
+    if (q.dir) {
+      r.last.classList.remove('flash-up', 'flash-down');
+      void r.last.offsetWidth;
+      r.last.classList.add(q.dir > 0 ? 'flash-up' : 'flash-down');
+    }
+  }
+
+  // ---------- UPBIT ----------
+  let upbitCodes = [], upWS = null, upRetry = 0, upPoll = null;
+  const UP = 'https://api.upbit.com/v1';
+  function applyUpbit(q, t) {
+    upd(q, { last: t.trade_price, prev: t.prev_closing_price, hi: t.high_price, lo: t.low_price, val: t.acc_trade_price_24h }, t.trade_timestamp || t.timestamp);
+  }
+  async function initUpbit() {
+    setSrc('upbit', 'connecting');
+    try {
+      const all = await getJSON(UP + '/market/all?isDetails=false');
+      const krw = all.filter(m => m.market.startsWith('KRW-'));
+      const names = Object.fromEntries(krw.map(m => [m.market, m.korean_name]));
+      const ticks = [];
+      for (let i = 0; i < krw.length; i += 100) ticks.push(...await getJSON(UP + '/ticker?markets=' + krw.slice(i, i + 100).map(m => m.market).join(',')));
+      ticks.sort((a, b) => b.acc_trade_price_24h - a.acc_trade_price_24h);
+      const pick = ticks.slice(0, 60);
+      for (const s of KIMP_SYMS) { const t = ticks.find(x => x.market === 'KRW-' + s); if (t && !pick.includes(t)) pick.push(t); }
+      upbitCodes = pick.map(t => t.market);
+      pick.forEach((t, i) => {
+        const q = mk('UP-' + t.market, { sec: 'UPBIT', code: t.market.slice(4), name: names[t.market] || t.market, cur: 'KRW', market: t.market, src: '업비트', basis: '전일 종가(한국시간 오전 9시) 대비' });
+        applyUpbit(q, t);
+        if (i < 15) addRow(q);
+      });
+      secNote.UPBIT.textContent = '';
+      openUpbitWS();
+      // seed 1-minute history for the board rows, staggered under Upbit's rate limit
+      pick.slice(0, 15).forEach((t, i) => setTimeout(() => loadUpbitCandles(inst.get('UP-' + t.market), 60), 200 + i * 160));
+      if (!selected) select('UP-' + pick[0].market);
+      if (view === 'heatmap' && hmMode === 'crypto') layoutHeat();
+    } catch (e) {
+      setSrc('upbit', 'err', e.message);
+      secNote.UPBIT.textContent = '업비트에 연결하지 못했어요. 15초 뒤 다시 시도해요.';
+      setTimeout(initUpbit, 15000);
+    }
+  }
+  function openUpbitWS() {
+    try { upWS = new WebSocket('wss://api.upbit.com/websocket/v1'); } catch (e) { startUpbitPoll(); return; }
+    upWS.binaryType = 'arraybuffer';
+    upWS.onopen = () => {
+      upRetry = 0;
+      upWS.send(JSON.stringify([{ ticket: 'tickr-' + Math.random().toString(36).slice(2) }, { type: 'ticker', codes: upbitCodes }]));
+      setSrc('upbit', 'live'); stopUpbitPoll();
+    };
+    upWS.onmessage = e => {
+      try {
+        const m = JSON.parse(typeof e.data === 'string' ? e.data : dec.decode(e.data));
+        if (m.type === 'ticker') { const q = inst.get('UP-' + m.code); if (q) applyUpbit(q, m); }
+      } catch (_) {}
+    };
+    upWS.onclose = () => {
+      setSrc('upbit', 'poll', '웹소켓 재연결 대기');
+      startUpbitPoll();
+      setTimeout(openUpbitWS, Math.min(30000, 2000 * 2 ** upRetry++));
+    };
+  }
+  function startUpbitPoll() {
+    if (upPoll) return;
+    upPoll = setInterval(async () => {
+      try { for (const t of await getJSON(UP + '/ticker?markets=' + upbitCodes.join(','))) { const q = inst.get('UP-' + t.market); if (q) applyUpbit(q, t); } } catch (_) {}
+    }, 3000);
+  }
+  function stopUpbitPoll() { clearInterval(upPoll); upPoll = null; }
+  async function loadUpbitCandles(q, count) {
+    try {
+      const c = await getJSON(`${UP}/candles/minutes/1?market=${q.market}&count=${count}`);
+      seedHist(q, c.map(k => ({ m: Math.floor(Date.parse(k.candle_date_time_utc + 'Z') / 60000), p: k.trade_price })).reverse());
+    } catch (_) {}
+  }
+
+  // ---------- BINANCE ----------
+  const BN = [['BTC', '비트코인'], ['ETH', '이더리움'], ['XRP', '리플'], ['SOL', '솔라나'], ['BNB', 'BNB'], ['DOGE', '도지코인']];
+  const BN_REST = ['https://api.binance.com', 'https://data-api.binance.vision'];
+  const BN_WS = ['wss://stream.binance.com:9443', 'wss://data-stream.binance.vision'];
+  let bnWSi = 0, bnRetry = 0, bnPoll = null;
+  for (const [s, n] of BN) mk('BN-' + s, { sec: 'BINANCE', code: s + 'USDT', name: n, cur: 'USD', sym: s + 'USDT', src: '바이낸스', basis: '24시간 전 대비' });
+  BN.forEach(([s]) => addRow(inst.get('BN-' + s)));
+  function applyBnRest(t) { const q = inst.get('BN-' + t.symbol.replace('USDT', '')); if (q) upd(q, { last: +t.lastPrice, prev: +t.openPrice, hi: +t.highPrice, lo: +t.lowPrice, val: +t.quoteVolume }, t.closeTime); }
+  async function bnRestAll() {
+    const syms = encodeURIComponent(JSON.stringify(BN.map(b => b[0] + 'USDT')));
+    const d = await getFirst(BN_REST.map(h => `${h}/api/v3/ticker/24hr?symbols=${syms}`));
+    d.forEach(applyBnRest);
+  }
+  async function initBinance() {
+    setSrc('binance', 'connecting');
+    try { await bnRestAll(); } catch (e) { setSrc('binance', 'err', e.message); }
+    openBnWS();
+    BN.forEach(([s], i) => setTimeout(() => loadBnKlines(inst.get('BN-' + s), 60), 300 + i * 120));
+  }
+  function openBnWS() {
+    const streams = BN.map(b => b[0].toLowerCase() + 'usdt@ticker').join('/');
+    let ws;
+    try { ws = new WebSocket(`${BN_WS[bnWSi % BN_WS.length]}/stream?streams=${streams}`); } catch (e) { startBnPoll(); return; }
+    let opened = false;
+    ws.onopen = () => { opened = true; bnRetry = 0; setSrc('binance', 'live'); clearInterval(bnPoll); bnPoll = null; };
+    ws.onmessage = e => {
+      try {
+        const d = JSON.parse(e.data).data;
+        const q = inst.get('BN-' + d.s.replace('USDT', ''));
+        if (q) upd(q, { last: +d.c, prev: +d.o, hi: +d.h, lo: +d.l, val: +d.q }, d.E);
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      if (!opened) bnWSi++; // try the other endpoint next
+      setSrc('binance', 'poll', '웹소켓 재연결 대기');
+      startBnPoll();
+      setTimeout(openBnWS, Math.min(30000, 2000 * 2 ** bnRetry++));
+    };
+  }
+  function startBnPoll() { if (!bnPoll) bnPoll = setInterval(() => bnRestAll().catch(() => {}), 4000); }
+  async function loadBnKlines(q, limit) {
+    try {
+      const k = await getFirst(BN_REST.map(h => `${h}/api/v3/klines?symbol=${q.sym}&interval=1m&limit=${limit}`));
+      seedHist(q, k.map(r => ({ m: Math.floor(r[0] / 60000), p: +r[4] })));
+    } catch (_) {}
+  }
+
+  // ---------- FX ----------
+  let usdkrw = null;
+  const FX = [['USDKRW', '달러/원', r => r.KRW], ['JPYKRW', '100엔/원', r => r.KRW / r.JPY * 100], ['EURKRW', '유로/원', r => r.KRW / r.EUR]];
+  for (const [c, n] of FX) addRow(mk('FX-' + c, { sec: 'FX', code: c, name: n, cur: 'KRW', dp: 2, src: '', basis: '변동폭은 제공되지 않음' }));
+  async function initFx() {
+    let rates, t, src;
+    try {
+      const d = await getJSON('https://open.er-api.com/v6/latest/USD');
+      if (d.result !== 'success') throw new Error('bad response');
+      rates = d.rates; t = d.time_last_update_unix * 1000; src = 'open.er-api.com';
+    } catch (e) {
+      try {
+        const d = await getJSON('https://api.frankfurter.app/latest?from=USD&to=KRW,JPY,EUR');
+        rates = d.rates; t = Date.parse(d.date); src = 'frankfurter.app';
+      } catch (e2) { setSrc('fx', 'err', e2.message); }
+    }
+    if (rates) {
+      usdkrw = rates.KRW;
+      for (const [c, , f] of FX) { const q = inst.get('FX-' + c); q.src = src; upd(q, { last: f(rates) }, t); }
+      setSrc('fx', 'daily', src + ' · ' + new Date(t).toLocaleString('ko-KR'));
+      secNote.FX.textContent = '기준 ' + new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+    setTimeout(initFx, 30 * 60000);
+  }
+
+  // ---------- KIMCHI PREMIUM ----------
+  const KIMP_SYMS = ['BTC', 'ETH', 'XRP', 'SOL'];
+  for (const s of KIMP_SYMS) addRow(mk('KP-' + s, { sec: 'KIMP', code: s, name: s + ' 김치 프리미엄', cur: 'PCT', dp: 2, src: '업비트·바이낸스·환율', basis: '' }));
+  secNote.KIMP.textContent = 'CHG = 업비트 원화가 · HIGH = 해외가 원화 환산';
+  function calcKimp() {
+    if (!usdkrw) return;
+    for (const s of KIMP_SYMS) {
+      const u = inst.get('UP-KRW-' + s), b = inst.get('BN-' + s), k = inst.get('KP-' + s);
+      if (!u || !b || u.last == null || b.last == null) continue;
+      const conv = b.last * usdkrw, prem = (u.last / conv - 1) * 100;
+      if (k.last == null || Math.abs(prem - k.last) > 0.004) { k.krw = u.last; k.conv = conv; k.usd = b.last; upd(k, { last: prem }, Math.max(u.time, b.time)); }
+    }
+  }
+
+  // ---------- US (Finnhub) ----------
+  const US_BOARD = [['SPY', 'S&P 500 ETF'], ['QQQ', '나스닥 100 ETF'], ['DIA', '다우 ETF'], ['AAPL', '애플'], ['MSFT', '마이크로소프트'], ['NVDA', '엔비디아'], ['GOOGL', '알파벳'], ['AMZN', '아마존'], ['META', '메타'], ['TSLA', '테슬라'], ['AVGO', '브로드컴']];
+  // [sector, 한글, [[industry, [[ticker, approx. market cap $B], ...]], ...]] — caps are fixed approximations used only for tile size
+  const HEAT_US = [
+    ['TECHNOLOGY', '기술', [
+      ['SEMICONDUCTORS', [['NVDA', 4500], ['AVGO', 1600], ['AMD', 380], ['MU', 220], ['QCOM', 180], ['INTC', 180], ['TXN', 170], ['ADI', 120], ['MRVL', 70]]],
+      ['SOFTWARE - INFRASTRUCTURE', [['MSFT', 3800], ['ORCL', 700], ['PLTR', 420], ['PANW', 130], ['CRWD', 125], ['SNPS', 80], ['FTNT', 65]]],
+      ['CONSUMER ELECTRONICS', [['AAPL', 4000]]],
+      ['SOFTWARE - APPLICATION', [['CRM', 240], ['NOW', 190], ['UBER', 190], ['INTU', 185], ['ADBE', 150], ['ADP', 120]]],
+      ['HARDWARE & NETWORK', [['CSCO', 290], ['IBM', 280], ['ANET', 180], ['DELL', 90]]],
+    ]],
+    ['COMMUNICATION', '커뮤니케이션', [
+      ['INTERNET CONTENT', [['GOOGL', 3400], ['META', 1600]]],
+      ['ENTERTAINMENT', [['NFLX', 470], ['DIS', 200]]],
+      ['TELECOM', [['TMUS', 260], ['T', 185], ['VZ', 175]]],
+    ]],
+    ['CONSUMER CYCLICAL', '경기소비재', [
+      ['INTERNET RETAIL', [['AMZN', 2400]]],
+      ['AUTO MANUFACTURERS', [['TSLA', 1400]]],
+      ['HOME & RESTAURANTS', [['HD', 380], ['MCD', 220], ['LOW', 140], ['SBUX', 95], ['NKE', 95]]],
+    ]],
+    ['FINANCIAL', '금융', [
+      ['INSURANCE', [['BRK.B', 1050], ['PGR', 140], ['CB', 115]]],
+      ['BANKS', [['JPM', 830], ['BAC', 380], ['WFC', 260], ['C', 180]]],
+      ['CREDIT SERVICES', [['V', 660], ['MA', 520], ['AXP', 230]]],
+      ['CAPITAL MARKETS', [['MS', 240], ['GS', 230], ['SCHW', 170]]],
+      ['ASSET MANAGEMENT', [['BX', 190], ['BLK', 170], ['KKR', 120]]],
+    ]],
+    ['HEALTHCARE', '헬스케어', [
+      ['DRUG MANUFACTURERS', [['LLY', 900], ['JNJ', 460], ['ABBV', 400], ['MRK', 220], ['AMGN', 160], ['PFE', 140], ['BMY', 95]]],
+      ['MEDICAL DEVICES', [['ABT', 225], ['TMO', 190], ['ISRG', 190], ['DHR', 145], ['SYK', 145]]],
+      ['HEALTHCARE PLANS', [['UNH', 300]]],
+    ]],
+    ['CONSUMER DEFENSIVE', '필수소비재', [
+      ['DISCOUNT STORES', [['WMT', 820], ['COST', 410]]],
+      ['HOUSEHOLD & BEVERAGES', [['PG', 360], ['KO', 300], ['PM', 240], ['PEP', 200]]],
+    ]],
+    ['INDUSTRIALS', '산업재', [
+      ['AEROSPACE & DEFENSE', [['GE', 320], ['RTX', 210], ['BA', 160], ['LMT', 115]]],
+      ['MACHINERY', [['CAT', 260], ['ETN', 140], ['DE', 125]]],
+      ['TRANSPORT', [['UNP', 135], ['UPS', 75]]],
+    ]],
+    ['ENERGY', '에너지', [['OIL & GAS', [['XOM', 480], ['CVX', 300], ['COP', 115]]]]],
+    ['UTILITIES', '유틸리티', [['REGULATED', [['NEE', 160], ['SO', 100], ['DUK', 95]]]]],
+    ['REAL ESTATE', '부동산', [['REIT', [['PLD', 105], ['WELL', 100], ['AMT', 90]]]]],
+    ['MATERIALS', '소재', [['CHEMICALS & MINING', [['LIN', 210], ['NEM', 95], ['SHW', 85]]]]],
+  ];
+  const usName = Object.fromEntries(US_BOARD);
+  const usCaps = {};
+  for (const [sec, ko, inds] of HEAT_US) for (const [ind, list] of inds) for (const [t, cap] of list) {
+    usCaps[t] = cap;
+    mk('US-' + t, { sec: 'US', code: t, name: usName[t] || t, cur: 'USD', dp: 2, cap, sector: sec, sectorKo: ko, ind, src: 'Finnhub', basis: '전일 종가 대비' });
+  }
+  for (const [t, n] of US_BOARD) { if (!inst.has('US-' + t)) mk('US-' + t, { sec: 'US', code: t, name: n, cur: 'USD', dp: 2, src: 'Finnhub', basis: '전일 종가 대비' }); addRow(inst.get('US-' + t)); }
+  const keyRow = document.createElement('tr');
+  keyRow.className = 'keyrow';
+  keyRow.innerHTML = '<td colspan="10">미국 주식 시세를 보려면 Finnhub 무료 API 키가 필요해요. <button class="key" type="button">키 입력</button></td>';
+  keyRow.querySelector('button').addEventListener('click', () => openSettings(true));
+  secBody.US.insertBefore(keyRow, secBody.US.children[1]);
+
+  let fhKey = store.get('tickr-finnhub') || '';
+  let fhQueue = [], fhIdx = 0, fhTimer = null, fhWS = null, fhOn = false, fhWSLive = false, fhLoaded = 0;
+  function stopFinnhub() {
+    fhOn = false; clearTimeout(fhTimer);
+    if (fhWS) { try { fhWS.close(); } catch (_) {} fhWS = null; }
+    fhWSLive = false;
+  }
+  function startFinnhub() {
+    stopFinnhub();
+    keyRow.hidden = !!fhKey;
+    secBody.US.querySelectorAll('tr.q').forEach(r => { r.hidden = !fhKey; });
+    if (!fhKey) { setSrc('finnhub', 'off', '키 없음'); return; }
+    fhOn = true;
+    setSrc('finnhub', 'connecting');
+    const heatOrder = Object.keys(usCaps).sort((a, b) => usCaps[b] - usCaps[a]);
+    fhQueue = [...new Set([...US_BOARD.map(b => b[0]), ...heatOrder])];
+    fhIdx = 0; fhLoaded = 0;
+    fhNext();
+    openFhWS();
+  }
+  async function fhNext() {
+    if (!fhOn) return;
+    const sym = fhQueue[fhIdx++ % fhQueue.length];
+    let delay = 1100; // free plan: 60 calls/minute
+    try {
+      const r = await fetch(`https://finnhub.io/api/v1/quote?symbol=${encodeURIComponent(sym)}&token=${encodeURIComponent(fhKey)}`);
+      if (r.status === 401 || r.status === 403) {
+        setSrc('finnhub', 'err', '키를 확인하세요');
+        secNote.US.textContent = 'Finnhub가 키를 거부했어요. 설정에서 키를 확인하세요.';
+        stopFinnhub(); return;
+      }
+      if (r.status === 429) delay = 15000;
+      else if (r.ok) {
+        const d = await r.json();
+        const q = inst.get('US-' + sym);
+        if (q && d && d.c) {
+          upd(q, { last: d.c, prev: d.pc, hi: d.h, lo: d.l }, d.t ? d.t * 1000 : Date.now());
+          fhLoaded = Math.min(fhQueue.length, fhLoaded + 1);
+          if (SRC.finnhub.state === 'connecting') setSrc('finnhub', fhWSLive ? 'live' : 'poll');
+          secNote.US.textContent = fhIdx <= fhQueue.length ? `시세 불러오는 중 ${Math.min(fhIdx, fhQueue.length)}/${fhQueue.length}` : '';
+        }
+      }
+    } catch (_) { delay = 5000; }
+    if (fhOn) fhTimer = setTimeout(fhNext, delay);
+  }
+  function openFhWS() {
+    if (!fhOn) return;
+    const subs = fhQueue.slice(0, 50); // free plan limit
+    let ws;
+    try { ws = new WebSocket('wss://ws.finnhub.io?token=' + encodeURIComponent(fhKey)); } catch (_) { return; }
+    fhWS = ws;
+    ws.onopen = () => { subs.forEach(s => ws.send(JSON.stringify({ type: 'subscribe', symbol: s }))); fhWSLive = true; setSrc('finnhub', 'live'); };
+    ws.onmessage = e => {
+      try {
+        const m = JSON.parse(e.data);
+        if (m.type === 'trade') for (const tr of m.data) { const q = inst.get('US-' + tr.s); if (q && q.prev) upd(q, { last: tr.p }, tr.t); }
+      } catch (_) {}
+    };
+    ws.onclose = () => {
+      if (fhWS !== ws) return;
+      fhWSLive = false;
+      if (fhOn) { setSrc('finnhub', 'poll', '웹소켓 재연결 대기'); setTimeout(openFhWS, 15000); }
+    };
+  }
+
+  // ---------- detail ----------
+  let selected = null;
+  const canvas = $('chart'), ctx = canvas.getContext('2d');
+  function select(id, scroll) {
+    const prev = inst.get(selected);
+    if (prev && prev.row) prev.row.tr.classList.remove('on');
+    selected = id;
+    const q = inst.get(id);
+    if (!q) return;
+    if (q.row) { q.row.tr.classList.add('on'); if (scroll) q.row.tr.scrollIntoView({ block: 'nearest' }); }
+    if (!q.full) { // load a longer 1-minute history for the chart
+      q.full = true;
+      if (q.market) loadUpbitCandles(q, 200);
+      else if (q.sym) loadBnKlines(q, 200);
+    }
+    paintDetail();
+  }
+  function stat(k, v, c) { return `<dt>${k}</dt><dd class="${c || ''}">${v}</dd>`; }
+  function paintDetail() {
+    const q = inst.get(selected);
+    if (!q) return;
+    const secLabel = SECTIONS.find(s => s.id === q.sec).label;
+    $('dCode').textContent = q.code + ' · ' + secLabel;
+    $('dName').textContent = q.name;
+    const S = $('stats');
+    if (q.sec === 'KIMP') {
+      $('dPx').textContent = fmtPct(q.last);
+      $('dChg').textContent = '해외 대비 업비트 가격 차이';
+      $('dChg').className = 'd-chg';
+      S.innerHTML = stat('업비트', q.krw != null ? num(q.krw, autoDp(q.krw, 'KRW')) + '원' : '—') + stat('바이낸스', q.usd != null ? '$' + num(q.usd, autoDp(q.usd, 'USD')) : '—')
+        + stat('환율', usdkrw ? num(usdkrw, 2) : '—') + stat('환산가', q.conv != null ? num(q.conv, autoDp(q.conv, 'KRW')) + '원' : '—');
+      $('dNote').textContent = '김치 프리미엄 = 업비트 원화 가격 ÷ (바이낸스 USDT 가격 × 원/달러 환율) − 1. 환율은 하루 1회 갱신값이라 실제 차이와 조금 다를 수 있어요.';
+    } else {
+      $('dPx').textContent = px(q, q.last);
+      $('dChg').textContent = q.chg == null ? '—' : `${sgn(q.chg)}${px(q, q.chg)}  (${fmtPct(q.pct)})`;
+      $('dChg').className = 'd-chg ' + cls(q.chg);
+      S.innerHTML = stat('기준가', px(q, q.prev)) + stat('수신', hms(q.time))
+        + stat('고가', px(q, q.hi)) + stat('저가', px(q, q.lo))
+        + stat('거래대금', fmtVal(q.val, q.cur)) + stat('출처', q.src || '—');
+      $('dNote').textContent = (q.basis ? '등락: ' + q.basis + '. ' : '') + '차트는 1분 단위 종가예요.';
+    }
+    drawChart(q);
+  }
+  function drawChart(q) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const css = getComputedStyle(document.documentElement);
+    const v = n => css.getPropertyValue(n).trim();
+    const pts = q.hist.map(x => x.p);
+    ctx.font = '11px ' + v('--sans');
+    if (pts.length < 2) { ctx.fillStyle = v('--dim'); ctx.textBaseline = 'middle'; ctx.fillText('차트 데이터를 모으는 중이에요', 8, h / 2); return; }
+    const isPct = q.sec === 'KIMP';
+    const ref = isPct ? 0 : q.prev;
+    const up = isPct ? q.last >= 0 : (ref ? q.last >= ref : pts[pts.length - 1] >= pts[0]);
+    const col = v(up ? '--up' : '--down');
+    const padR = 66, padT = 8, padB = 8;
+    let mn = Math.min(...pts), mx = Math.max(...pts);
+    if (ref != null && Math.abs(ref - pts[pts.length - 1]) < (mx - mn) * 3) { mn = Math.min(mn, ref); mx = Math.max(mx, ref); }
+    const m = (mx - mn) * 0.08 || Math.abs(mx) * 0.001 || 1; mn -= m; mx += m;
+    const X = i => i / (pts.length - 1) * (w - padR);
+    const Y = p => padT + (1 - (p - mn) / (mx - mn)) * (h - padT - padB);
+    const lab = p => isPct ? p.toFixed(2) + '%' : px(q, p);
+    ctx.font = '10px ' + v('--mono'); ctx.textBaseline = 'middle';
+    for (let g = 0; g <= 4; g++) {
+      const val = mn + (mx - mn) * g / 4, y = Y(val);
+      ctx.strokeStyle = v('--line'); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w - padR, y); ctx.stroke();
+      ctx.fillStyle = v('--dim'); ctx.fillText(lab(val), w - padR + 6, y);
+    }
+    if (ref != null && ref >= mn && ref <= mx) {
+      ctx.setLineDash([3, 3]); ctx.strokeStyle = v('--amber');
+      ctx.beginPath(); ctx.moveTo(0, Y(ref)); ctx.lineTo(w - padR, Y(ref)); ctx.stroke(); ctx.setLineDash([]);
+    }
+    const grad = ctx.createLinearGradient(0, padT, 0, h);
+    grad.addColorStop(0, v(up ? '--up-bg' : '--down-bg')); grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.beginPath(); ctx.moveTo(X(0), Y(pts[0])); pts.forEach((p, i) => ctx.lineTo(X(i), Y(p)));
+    ctx.lineTo(X(pts.length - 1), h); ctx.lineTo(X(0), h); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(X(i), Y(p)) : ctx.moveTo(X(i), Y(p)));
+    ctx.strokeStyle = col; ctx.lineWidth = 1.4; ctx.stroke();
+    const ly = Y(pts[pts.length - 1]);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(pts.length - 1), ly, 2.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(w - padR + 2, ly - 8, padR - 2, 16);
+    ctx.fillStyle = '#07090b'; ctx.fillText(lab(pts[pts.length - 1]), w - padR + 6, ly);
+  }
+
+  // ---------- heatmap ----------
+  let hmMode = 'crypto';
+  const heat = $('heat'), heatMsg = $('heatMsg'), tiles = new Map();
+  const GREEN = [48, 204, 90], RED = [246, 53, 56], BLUE = [49, 110, 230], MID = [65, 70, 82];
+  let krColors = store.get('tickr-colors') === 'kr';
+  const hmRange = () => hmMode === 'crypto' ? 5 : 3;
+  function heatColor(p, range) {
+    if (p == null || !isFinite(p)) return 'rgb(42,48,56)';
+    const k = Math.max(-1, Math.min(1, p / range)), a = Math.abs(k);
+    const c = k >= 0 ? (krColors ? RED : GREEN) : (krColors ? BLUE : RED);
+    return `rgb(${MID.map((m, i) => Math.round(m + (c[i] - m) * a)).join(',')})`;
+  }
+  function paintScale() {
+    const r = hmRange();
+    $('scale').innerHTML = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map(f => { const v = +(f * r).toFixed(1); return `<span style="background:${heatColor(v, r)}">${v > 0 ? '+' : ''}${v}%</span>`; }).join('');
+    $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금 · 색 = 등락률' : '미국 대형주 · 크기 = 대략적인 시가총액 · 색 = 전일 대비 등락률';
+  }
+  function heatGroups() {
+    if (hmMode === 'crypto') {
+      const items = [...inst.values()].filter(q => q.sec === 'UPBIT' && q.val).map(q => ({ v: q.val, q }));
+      return items.length ? [{ name: 'UPBIT KRW', inds: [{ name: '', items }] }] : [];
+    }
+    return HEAT_US.map(([name, , inds]) => ({ name, inds: inds.map(([ind, list]) => ({ name: ind, items: list.map(([t, cap]) => ({ v: cap, q: inst.get('US-' + t) })) })) }));
+  }
+  function worst(row, s) {
+    let sum = 0, mx = 0, mn = Infinity;
+    for (const r of row) { sum += r.a; mx = Math.max(mx, r.a); mn = Math.min(mn, r.a); }
+    return Math.max(s * s * mx / (sum * sum), (sum * sum) / (s * s * mn));
+  }
+  function squarify(items, x, y, w, h) {
+    const out = [], total = items.reduce((a, b) => a + b.v, 0);
+    if (!total || w <= 0 || h <= 0) return out;
+    const scale = w * h / total;
+    let rest = items.slice().sort((a, b) => b.v - a.v).map(it => ({ it, a: it.v * scale }));
+    while (rest.length) {
+      const short = Math.min(w, h);
+      let row = [rest[0]], cur = worst(row, short), i = 1;
+      while (i < rest.length) { const cand = row.concat(rest[i]), wc = worst(cand, short); if (wc > cur) break; row = cand; cur = wc; i++; }
+      const sum = row.reduce((a, r) => a + r.a, 0);
+      if (w >= h) { const cw = sum / h; let cy = y; for (const r of row) { const rh = r.a / cw; out.push({ it: r.it, x, y: cy, w: cw, h: rh }); cy += rh; } x += cw; w -= cw; }
+      else { const rh = sum / w; let cx = x; for (const r of row) { const rw = r.a / rh; out.push({ it: r.it, x: cx, y, w: rw, h: rh }); cx += rw; } y += rh; h -= rh; }
+      rest = rest.slice(row.length);
+    }
+    return out;
+  }
+  const place = (el, x, y, w, h) => Object.assign(el.style, { left: x + 'px', top: y + 'px', width: Math.max(0, w) + 'px', height: Math.max(0, h) + 'px' });
+  function layoutHeat() {
+    paintScale();
+    heat.textContent = ''; tiles.clear();
+    if (hmMode === 'us' && !fhKey) {
+      heatMsg.hidden = false;
+      heatMsg.innerHTML = '<div>미국 주식 히트맵은 Finnhub 무료 API 키가 있어야 볼 수 있어요.</div><button class="key" type="button">키 입력</button>';
+      heatMsg.querySelector('button').addEventListener('click', () => openSettings(true));
+      $('breadth').textContent = '';
+      return;
+    }
+    const groups = heatGroups();
+    if (!groups.length) { heatMsg.hidden = false; heatMsg.textContent = '시세를 불러오는 중이에요.'; return; }
+    heatMsg.hidden = true;
+    const W = heat.clientWidth, H = heat.clientHeight;
+    if (!W || !H) return;
+    for (const r of squarify(groups.map(g => ({ v: g.inds.reduce((a, i) => a + i.items.reduce((b, x) => b + x.v, 0), 0), g })), 0, 0, W, H)) {
+      const g = r.it.g, box = document.createElement('div');
+      box.className = 'h-sec'; place(box, r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      const hdr = r.h > 50 && r.w > 40 ? 16 : 0;
+      if (hdr) { const l = document.createElement('div'); l.className = 'h-sl'; l.textContent = g.name; box.appendChild(l); }
+      heat.appendChild(box);
+      const ix = r.x + 2, iy = r.y + 1 + hdr, iw = r.w - 4, ih = r.h - 3 - hdr;
+      for (const ir of squarify(g.inds.map(i => ({ v: i.items.reduce((a, b) => a + b.v, 0), i })), ix, iy, iw, ih)) {
+        const ind = ir.it.i;
+        const lab = g.inds.length > 1 && ind.name && ir.w > 70 && ir.h > 60 ? 12 : 0;
+        if (lab) { const l = document.createElement('div'); l.className = 'h-il'; l.textContent = ind.name; place(l, ir.x, ir.y, ir.w - 1, lab); heat.appendChild(l); }
+        for (const tr of squarify(ind.items, ir.x, ir.y + lab, ir.w, ir.h - lab)) {
+          const q = tr.it.q, t = document.createElement('div');
+          t.className = 'tile'; t.dataset.id = q.id; place(t, tr.x, tr.y, tr.w - 1, tr.h - 1);
+          const fs = Math.max(8, Math.min(38, Math.sqrt(tr.w * tr.h) / 5));
+          const showT = tr.w >= fs * q.code.length * 0.62 + 4 && tr.h >= fs + 2;
+          const showP = showT && tr.h >= fs * 2.1 && tr.w >= fs * 3.2;
+          let pctEl = null;
+          if (showT) {
+            const b = document.createElement('b'); b.style.fontSize = fs.toFixed(1) + 'px'; b.textContent = q.code; t.appendChild(b);
+            if (showP) { pctEl = document.createElement('span'); pctEl.style.fontSize = Math.max(8, fs * 0.5).toFixed(1) + 'px'; t.appendChild(pctEl); }
+          }
+          heat.appendChild(t);
+          tiles.set(q.id, { el: t, pct: pctEl, q });
+        }
+      }
+    }
+    paintHeat();
+  }
+  function paintTile(r) {
+    r.el.style.backgroundColor = heatColor(r.q.pct, hmRange());
+    if (r.pct) r.pct.textContent = fmtPct(r.q.pct);
+  }
+  function paintHeat() {
+    let adv = 0, dec2 = 0, sw = 0, sv = 0;
+    for (const r of tiles.values()) {
+      paintTile(r);
+      const p = r.q.pct; if (p == null) continue;
+      p > 0 ? adv++ : p < 0 && dec2++;
+      const wv = hmMode === 'crypto' ? r.q.val : r.q.cap; sw += wv * p; sv += wv;
+    }
+    const avg = sv ? sw / sv : null;
+    $('breadth').innerHTML = `상승 <b class="up">${adv}</b> · 하락 <b class="down">${dec2}</b> · ${hmMode === 'crypto' ? '거래대금' : '시총'} 가중 <b class="${cls(avg)}">${fmtPct(avg)}</b>`;
+    if (tipFor) showTip(tipFor);
+  }
+
+  // tooltip
+  const tip = $('tip'); let tipFor = null, tipX = 0, tipY = 0;
+  function showTip(id) {
+    const q = inst.get(id); if (!q) return;
+    const tt = document.createElement('div'); tt.className = 'tt'; tt.textContent = q.code;
+    const tp = document.createElement('div'); tp.className = 'tp';
+    tp.textContent = q.sec === 'US' ? `${q.sector} (${q.sectorKo}) › ${q.ind}` : q.name;
+    tip.textContent = ''; tip.append(tt, tp);
+    const dl = document.createElement('dl');
+    dl.innerHTML = stat('현재가', q.last == null ? '—' : (q.cur === 'KRW' ? px(q, q.last) + '원' : '$' + px(q, q.last)))
+      + stat('등락률', fmtPct(q.pct), cls(q.pct))
+      + (q.sec === 'US' ? stat('시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
+      + stat('수신', hms(q.time));
+    tip.append(dl);
+    tip.hidden = false;
+    const bw = tip.offsetWidth, bh = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(tipX + 14, innerWidth - bw - 8)) + 'px';
+    tip.style.top = (tipY + 14 + bh > innerHeight ? Math.max(8, tipY - bh - 10) : tipY + 14) + 'px';
+  }
+  heat.addEventListener('pointermove', e => {
+    const t = e.target.closest('.tile');
+    tipX = e.clientX; tipY = e.clientY;
+    if (!t) { tipFor = null; tip.hidden = true; return; }
+    tipFor = t.dataset.id; showTip(tipFor);
+  });
+  heat.addEventListener('pointerleave', () => { tipFor = null; tip.hidden = true; });
+  heat.addEventListener('click', e => {
+    const t = e.target.closest('.tile'); if (!t) return;
+    setView('board'); select(t.dataset.id, true);
+  });
+  let hitTimer;
+  function hitTile(id) {
+    tiles.forEach(r => r.el.classList.remove('hit'));
+    const r = tiles.get(id); if (!r) return false;
+    r.el.classList.add('hit'); r.el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    clearTimeout(hitTimer); hitTimer = setTimeout(() => r.el.classList.remove('hit'), 2500);
+    return true;
+  }
+  function setHm(mode) {
+    hmMode = mode;
+    document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === mode)));
+    layoutHeat();
+  }
+  document.querySelectorAll('[data-hm]').forEach(b => b.addEventListener('click', () => setHm(b.dataset.hm)));
+
+  // ---------- views ----------
+  let view = 'board';
+  function setView(v) {
+    view = v === 'heatmap' ? 'heatmap' : 'board';
+    document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
+    $('main').hidden = view !== 'board'; $('heatWrap').hidden = view !== 'heatmap';
+    tip.hidden = true; tipFor = null;
+    const want = view === 'heatmap' ? '#heatmap' : '';
+    if (location.hash !== want) { try { history.replaceState(null, '', want || location.pathname + location.search); } catch (_) {} }
+    if (view === 'heatmap') layoutHeat(); else paintDetail();
+  }
+  document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  window.addEventListener('hashchange', () => setView(location.hash === '#heatmap' ? 'heatmap' : 'board'));
+  let rz;
+  window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => view === 'heatmap' ? layoutHeat() : paintDetail()); });
+  // crypto tile sizes follow 24h value, so re-layout once a minute while visible
+  setInterval(() => { if (view === 'heatmap' && hmMode === 'crypto' && !tipFor) layoutHeat(); }, 60000);
+
+  // ---------- render loop ----------
+  setInterval(() => {
+    calcKimp();
+    if (!dirty.size) return;
+    let detail = false;
+    for (const q of dirty) {
+      if (q.row) paintRow(q);
+      if (q.id === selected) detail = true;
+      if (view === 'heatmap') { const r = tiles.get(q.id); if (r) paintTile(r); }
+      q.dir = 0;
+    }
+    dirty.clear();
+    if (detail && view === 'board') paintDetail();
+    if (view === 'heatmap') { if (!tiles.size) layoutHeat(); else paintHeat(); }
+  }, 250);
+
+  // ---------- settings ----------
+  function openSettings(focusKey) {
+    $('settings').hidden = false; $('setBtn').setAttribute('aria-expanded', 'true');
+    $('fhKey').value = fhKey;
+    if (focusKey) $('fhKey').focus();
+  }
+  $('setBtn').addEventListener('click', () => {
+    const open = $('settings').hidden;
+    if (open) openSettings(false); else { $('settings').hidden = true; $('setBtn').setAttribute('aria-expanded', 'false'); }
+  });
+  $('fhSave').addEventListener('click', () => {
+    fhKey = $('fhKey').value.trim();
+    store.set('tickr-finnhub', fhKey || null);
+    secNote.US.textContent = '';
+    startFinnhub();
+    say(fhKey ? 'Finnhub 키를 저장했어요. 미국 주식 시세를 불러오는 중이에요.' : '키가 비어 있어요.', !fhKey);
+    if (view === 'heatmap') layoutHeat();
+  });
+  $('fhDel').addEventListener('click', () => {
+    fhKey = ''; $('fhKey').value = ''; store.set('tickr-finnhub', null);
+    startFinnhub(); say('Finnhub 키를 삭제했어요.');
+    if (view === 'heatmap') layoutHeat();
+  });
+  function applyColors() {
+    document.documentElement.classList.toggle('kr', krColors);
+    $('colGlobal').setAttribute('aria-pressed', String(!krColors));
+    $('colKr').setAttribute('aria-pressed', String(krColors));
+    inst.forEach(q => { if (q.row) dirty.add(q); });
+    if (view === 'heatmap') { paintScale(); paintHeat(); } else paintDetail();
+  }
+  $('colGlobal').addEventListener('click', () => { krColors = false; store.set('tickr-colors', 'global'); applyColors(); });
+  $('colKr').addEventListener('click', () => { krColors = true; store.set('tickr-colors', 'kr'); applyColors(); });
+
+  // ---------- command line ----------
+  const msg = $('msg'), cmd = $('cmd');
+  const say = (t, err) => { msg.textContent = t; msg.className = 'msg' + (err ? ' err' : ''); };
+  function findInst(raw) {
+    const c = raw.replace(/^KRW-/, '');
+    const order = ['UPBIT', 'BINANCE', 'US', 'FX', 'KIMP'];
+    const all = [...inst.values()];
+    for (const sec of order) { const q = all.find(x => x.sec === sec && x.code === c); if (q) return q; }
+    if (c.endsWith('USDT')) return inst.get('BN-' + c.slice(0, -4));
+    return null;
+  }
+  $('cmdForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const raw = cmd.value.trim().toUpperCase().replace(/<?GO>?$/, '').trim().replace(/[\s\/]/g, '');
+    cmd.value = '';
+    if (!raw) return;
+    if (raw === 'HELP') { say('BTC · ETHUSDT · AAPL · USDKRW → 상세 보기 · HEAT / BOARD → 화면 전환 · KEY → Finnhub 키 설정 · KR → 한국식 색상 전환'); return; }
+    if (raw === 'HEAT' || raw === 'HEATMAP' || raw === 'MAP') { setView('heatmap'); say('히트맵 화면'); return; }
+    if (raw === 'BOARD') { setView('board'); say('시세판 화면'); return; }
+    if (raw === 'KEY') { openSettings(true); return; }
+    if (raw === 'KR') { krColors = !krColors; store.set('tickr-colors', krColors ? 'kr' : 'global'); applyColors(); say(krColors ? '상승 빨강 · 하락 파랑' : '상승 초록 · 하락 빨강'); return; }
+    const q = findInst(raw);
+    if (!q) { say(`'${raw}'을(를) 찾지 못했어요. 업비트 상위 60, 바이낸스 6, 미국 대형주 약 100개를 지원해요. HELP를 입력하면 사용법이 나와요.`, true); return; }
+    if (view === 'heatmap' && (q.sec === 'UPBIT' || q.sec === 'US')) {
+      const mode = q.sec === 'UPBIT' ? 'crypto' : 'us';
+      if (hmMode !== mode) setHm(mode);
+      if (hitTile(q.id)) { say(`${q.code} ${q.name !== q.code ? q.name + ' ' : ''}${fmtPct(q.pct)}`); return; }
+    }
+    if (view !== 'board') setView('board');
+    select(q.id, true);
+    say(`${q.code} ${q.name} 상세 보기` + (q.row ? '' : ' (시세판 목록 밖 종목이에요)'));
+  });
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') { if (e.key === 'Escape') e.target.blur(); return; }
+    if (e.key === '/') { e.preventDefault(); cmd.focus(); return; }
+    if (view === 'board' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      const rows = [...document.querySelectorAll('#tbl tbody tr.q')].filter(r => !r.hidden);
+      const list = rows.map(r => [...inst.values()].find(q => q.row && q.row.tr === r)).filter(Boolean);
+      if (!list.length) return;
+      const idx = list.findIndex(q => q.id === selected);
+      const next = list[(idx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length];
+      select(next.id, true);
+    }
+  });
+
+  // ---------- clocks ----------
+  const zones = [['SEL', 'Asia/Seoul'], ['LDN', 'Europe/London'], ['NYC', 'America/New_York']];
+  function tickClock() {
+    const now = new Date();
+    $('clocks').innerHTML = zones.map(([l, z]) => `${l} <b>${now.toLocaleTimeString('en-GB', { timeZone: z, hour12: false })}</b>`).join('');
+  }
+  tickClock(); setInterval(tickClock, 1000);
+
+  // ---------- start ----------
+  if (krColors) applyColors();
+  startFinnhub();
+  initUpbit();
+  initBinance();
+  initFx();
+  if (location.hash === '#heatmap') setView('heatmap');
+})();
+</script>
+</body>
+</html>
