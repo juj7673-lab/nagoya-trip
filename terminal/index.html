@@ -227,8 +227,8 @@ body.hm .foot { display: none; }
 <section class="heatwrap" id="heatWrap" hidden>
   <div class="hbar">
     <div class="views" role="group" aria-label="히트맵 종류">
-      <button class="key" type="button" data-hm="crypto" aria-pressed="true">CRYPTO<small>업비트</small></button>
       <button class="key" type="button" data-hm="us" aria-pressed="false">US<small>미국 주식</small></button>
+      <button class="key" type="button" data-hm="crypto" aria-pressed="true">CRYPTO<small>업비트</small></button>
     </div>
     <span id="hDesc"></span>
     <div class="scale" id="scale"></div>
@@ -320,11 +320,11 @@ body.hm .foot { display: none; }
 
   // ---------- instruments ----------
   const SECTIONS = [
+    { id: 'US', label: 'US EQUITY', ko: '미국 주식 · Finnhub · 전일 종가 대비' },
     { id: 'UPBIT', label: 'CRYPTO · KRW', ko: '업비트 원화마켓 · 24시간 거래대금 상위 15' },
     { id: 'BINANCE', label: 'CRYPTO · USDT', ko: '바이낸스 · 24시간 기준' },
     { id: 'KIMP', label: 'KIMCHI PREMIUM', ko: '업비트 원화가 ÷ (바이낸스 달러가 × 원/달러 환율) − 1' },
     { id: 'FX', label: 'CURNCY', ko: '환율 · 하루 1회 갱신' },
-    { id: 'US', label: 'US EQUITY', ko: '미국 주식 · Finnhub · 전일 종가 대비' },
   ];
   const inst = new Map();
   const dirty = new Set();
@@ -1119,7 +1119,7 @@ body.hm .foot { display: none; }
       dirty.add(q);
     }
     const fx = inst.get('FX-USDKRW'); if (fx && fx.last) usdkrw = fx.last;
-    if (upPick.length) select('UP-' + upPick[0].m);
+    if (upPick.length && !selected) select('UP-' + upPick[0].m);
     say('마지막으로 본 시세를 먼저 보여 주고, 실시간 시세로 바꾸는 중이에요.');
   }
   setInterval(saveCache, 15000);
@@ -1127,9 +1127,14 @@ body.hm .foot { display: none; }
 
   // ---------- start ----------
   if (krColors) applyColors();
+  startFinnhub();
+  if (fhKey) {
+    hmMode = 'us';
+    document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us')));
+    select('US-SPY');
+  }
   loadCache();
   openUpbitWS(); // with cached codes this goes live before the market list arrives
-  startFinnhub();
   initUpbit();
   initBinance();
   initFx();
