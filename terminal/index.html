@@ -192,6 +192,13 @@ body.hm .foot { display: none; }
     <button class="key" type="button" id="fhSave">저장</button>
     <button class="key" type="button" id="fhDel">삭제</button>
   </div>
+  <div class="set-row">
+    <label for="krUrl">한국 주식 서버 주소</label>
+    <input id="krUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://tickr-kis.내계정.workers.dev">
+    <button class="key" type="button" id="krSave">저장</button>
+    <button class="key" type="button" id="krDel">삭제</button>
+  </div>
+  <p>한국 주식은 한국투자증권 Open API를 중계하는 Cloudflare 서버가 필요해요. 만드는 방법은 <a href="https://github.com/juj7673-lab/nagoya-trip/blob/main/kis-worker/README.md" target="_blank" rel="noopener">설정 안내서</a>를 보세요.</p>
   <p>키는 이 브라우저에만 저장되고 Finnhub 서버로만 전송돼요. 무료 키는 <a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a>에서 받을 수 있어요.</p>
   <div class="set-row">
     <span>색상</span>
@@ -202,7 +209,7 @@ body.hm .foot { display: none; }
 
 <form class="cmd" id="cmdForm" autocomplete="off">
   <label for="cmd">&gt;</label>
-  <input id="cmd" placeholder="종목 코드 (예: BTC, ETHUSDT, AAPL, USDKRW) · HELP" spellcheck="false" autocapitalize="characters">
+  <input id="cmd" placeholder="종목 코드나 이름 (예: AAPL, 005930, 삼성전자, BTC) · HELP" spellcheck="false" autocapitalize="characters">
   <button class="go" type="submit">GO</button>
 </form>
 <div class="msg" id="msg">행을 클릭하거나 <kbd>↑</kbd><kbd>↓</kbd>로 종목을 고르세요. <kbd>/</kbd>를 누르면 명령줄로 이동해요.</div>
@@ -228,6 +235,7 @@ body.hm .foot { display: none; }
   <div class="hbar">
     <div class="views" role="group" aria-label="히트맵 종류">
       <button class="key" type="button" data-hm="us" aria-pressed="false">US<small>미국 주식</small></button>
+      <button class="key" type="button" data-hm="kr" aria-pressed="false">KR<small>한국 주식</small></button>
       <button class="key" type="button" data-hm="crypto" aria-pressed="true">CRYPTO<small>업비트</small></button>
     </div>
     <span id="hDesc"></span>
@@ -241,7 +249,7 @@ body.hm .foot { display: none; }
 </section>
 <div class="tip" id="tip" hidden></div>
 
-<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 미국 주식 Finnhub(키 입력 시). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
+<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 미국 주식 Finnhub(키 입력 시), 한국 주식 한국투자증권(중계 서버 설정 시, 3초 간격). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
 
 <script>
 (() => {
@@ -299,6 +307,7 @@ body.hm .foot { display: none; }
     binance: { label: 'BINANCE', state: 'connecting', note: '' },
     fx: { label: 'FX', state: 'connecting', note: '' },
     finnhub: { label: 'FINNHUB', state: 'off', note: '키 없음' },
+    kis: { label: 'KIS', state: 'off', note: '서버 주소 없음' },
   };
   const STATE_KO = { live: '실시간 연결됨', poll: '주기적 조회 중', daily: '하루 1회 갱신', connecting: '연결 중', err: '연결 실패', off: '꺼짐' };
   function renderSrc() {
@@ -321,6 +330,7 @@ body.hm .foot { display: none; }
   // ---------- instruments ----------
   const SECTIONS = [
     { id: 'US', label: 'US EQUITY', ko: '미국 주식 · Finnhub · 전일 종가 대비' },
+    { id: 'KR', label: 'KOREA EQUITY', ko: '한국 주식 · 한국투자증권 · 전일 종가 대비' },
     { id: 'UPBIT', label: 'CRYPTO · KRW', ko: '업비트 원화마켓 · 24시간 거래대금 상위 15' },
     { id: 'BINANCE', label: 'CRYPTO · USDT', ko: '바이낸스 · 24시간 기준' },
     { id: 'KIMP', label: 'KIMCHI PREMIUM', ko: '업비트 원화가 ÷ (바이낸스 달러가 × 원/달러 환율) − 1' },
@@ -736,6 +746,101 @@ body.hm .foot { display: none; }
     };
   }
 
+  // ---------- KOREA (한국투자증권 Open API via Cloudflare Worker) ----------
+  const KR_PROXY_DEFAULT = '';
+  const KR_IDX = [['0001', 'KOSPI', '코스피'], ['1001', 'KOSDAQ', '코스닥'], ['2001', 'KOSPI200', '코스피200']];
+  const KR_BOARD = ['005930', '000660', '373220', '207940', '005380', '012450', '034020', '105560', '035420', '035720'];
+  // [업종, [[종목코드, 이름, 대략적인 시가총액(조원)], ...]] — 시가총액은 칸 크기용 고정 근사치
+  const HEAT_KR = [
+    ['반도체', [['005930', '삼성전자', 600], ['000660', 'SK하이닉스', 380], ['042700', '한미반도체', 12]]],
+    ['2차전지·화학', [['373220', 'LG에너지솔루션', 85], ['051910', 'LG화학', 25], ['006400', '삼성SDI', 20], ['003670', '포스코퓨처엠', 12], ['247540', '에코프로비엠', 12], ['086520', '에코프로', 10]]],
+    ['자동차', [['005380', '현대차', 55], ['000270', '기아', 40], ['012330', '현대모비스', 25]]],
+    ['바이오', [['207940', '삼성바이오로직스', 75], ['068270', '셀트리온', 40], ['196170', '알테오젠', 25]]],
+    ['금융', [['105560', 'KB금융', 45], ['055550', '신한지주', 30], ['086790', '하나금융지주', 20], ['032830', '삼성생명', 20], ['000810', '삼성화재', 18], ['316140', '우리금융지주', 13], ['323410', '카카오뱅크', 12]]],
+    ['조선·방산', [['012450', '한화에어로스페이스', 45], ['329180', 'HD현대중공업', 35], ['042660', '한화오션', 30], ['009540', 'HD한국조선해양', 20], ['064350', '현대로템', 15], ['010140', '삼성중공업', 15]]],
+    ['전력·에너지', [['034020', '두산에너빌리티', 45], ['015760', '한국전력', 25], ['267260', 'HD현대일렉트릭', 20], ['010120', 'LS ELECTRIC', 10]]],
+    ['인터넷·게임', [['035420', 'NAVER', 35], ['035720', '카카오', 25], ['259960', '크래프톤', 15]]],
+    ['지주·IT서비스', [['028260', '삼성물산', 30], ['402340', 'SK스퀘어', 25], ['034730', 'SK', 15], ['003550', 'LG', 13], ['018260', '삼성에스디에스', 13]]],
+    ['전자·부품', [['066570', 'LG전자', 13], ['009150', '삼성전기', 12]]],
+    ['철강·소재', [['005490', 'POSCO홀딩스', 25], ['010130', '고려아연', 20]]],
+    ['통신', [['030200', 'KT', 13], ['017670', 'SK텔레콤', 12]]],
+    ['소비재·엔터', [['033780', 'KT&G', 15], ['352820', '하이브', 10], ['090430', '아모레퍼시픽', 7]]],
+  ];
+  for (const [c, code, name] of KR_IDX) mk('KR-I' + c, { sec: 'KR', code, name, cur: 'KRW', dp: 2, src: '한국투자증권', basis: '전일 종가 대비' });
+  for (const [sector, list] of HEAT_KR) for (const [c, name, cap] of list) mk('KR-' + c, { sec: 'KR', code: c, kcode: c, tile: name, name, cur: 'KRW', dp: 0, cap, sector, src: '한국투자증권', basis: '전일 종가 대비' });
+  KR_IDX.forEach(([c]) => addRow(inst.get('KR-I' + c)));
+  KR_BOARD.forEach(c => addRow(inst.get('KR-' + c)));
+  const krKeyRow = document.createElement('tr');
+  krKeyRow.className = 'keyrow';
+  krKeyRow.innerHTML = '<td colspan="10">한국 주식 시세를 보려면 한국투자증권 Open API 중계 서버 주소가 필요해요. <button class="key" type="button">서버 주소 입력</button></td>';
+  krKeyRow.querySelector('button').addEventListener('click', () => openSettings(false, 'krUrl'));
+  secBody.KR.insertBefore(krKeyRow, secBody.KR.children[1]);
+
+  let krUrl = (store.get('tickr-kr-proxy') || KR_PROXY_DEFAULT).replace(/\/+$/, '');
+  let krGen = 0;
+  function krOpen() { // 평일 08:55 ~ 15:40 (한국시간)
+    const k = new Date(Date.now() + 9 * 3600 * 1000), d = k.getUTCDay(), m = k.getUTCHours() * 60 + k.getUTCMinutes();
+    return d >= 1 && d <= 5 && m >= 535 && m <= 940;
+  }
+  async function krFetch(path) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 15000);
+    try {
+      const r = await fetch(krUrl + path, { signal: ac.signal });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+      return d;
+    } finally { clearTimeout(t); }
+  }
+  function applyKr(q, it) {
+    if (it.price == null) return;
+    hit('kis');
+    if (it.cap) q.cap = it.cap / 1e4; // 억원 → 조원
+    upd(q, { last: it.price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
+  }
+  async function krRun(gen) {
+    const codes = HEAT_KR.flatMap(([, l]) => l.map(x => x[0]));
+    let first = true;
+    while (gen === krGen) {
+      let ok = false, err = '';
+      try {
+        const ix = await krFetch('/index');
+        for (const it of ix.items || []) { const q = inst.get('KR-I' + it.code); if (q && !it.error) { applyKr(q, it); ok = true; } else if (it.error) err = it.error; }
+      } catch (e) { err = e.message; }
+      for (let i = 0; i < codes.length && gen === krGen; i += 30) {
+        try {
+          const r = await krFetch('/quotes?codes=' + codes.slice(i, i + 30).join(','));
+          for (const it of r.items || []) { const q = inst.get('KR-' + it.code); if (q) { applyKr(q, it); ok = true; } }
+        } catch (e) { err = e.message; }
+      }
+      if (gen !== krGen) return;
+      const open = krOpen();
+      if (ok) {
+        setSrc('kis', open ? 'poll' : 'daily', open ? '3초마다 조회' : '장 마감 · 1분마다 확인');
+        secNote.KR.textContent = open ? '' : '장 마감 · 마지막 가격';
+      } else {
+        setSrc('kis', 'err', err);
+        secNote.KR.textContent = '중계 서버 응답 오류: ' + (err || '알 수 없음');
+      }
+      if (first && view === 'heatmap' && hmMode === 'kr') layoutHeat();
+      first = false;
+      await sleep(ok ? (open ? 3000 : 60000) : 15000);
+    }
+  }
+  function startKR() {
+    krGen++;
+    krKeyRow.hidden = !!krUrl;
+    secBody.KR.querySelectorAll('tr.q').forEach(r => { r.hidden = !krUrl; });
+    if (!krUrl) { setSrc('kis', 'off', '서버 주소 없음'); secNote.KR.textContent = ''; return; }
+    setSrc('kis', 'connecting');
+    krRun(krGen);
+  }
+  async function loadKrChart(q) {
+    try {
+      const d = await krFetch('/chart?code=' + q.kcode);
+      seedHist(q, (d.points || []).map(x => ({ m: Math.floor(Date.UTC(+x.t.slice(0, 4), +x.t.slice(4, 6) - 1, +x.t.slice(6, 8), +x.t.slice(8, 10) - 9, +x.t.slice(10, 12)) / 60000), p: x.p })));
+    } catch (_) {}
+  }
+
   // ---------- detail ----------
   let selected = null;
   const canvas = $('chart'), ctx = canvas.getContext('2d');
@@ -750,6 +855,7 @@ body.hm .foot { display: none; }
       q.full = true;
       if (q.market) loadUpbitCandles(q, 200);
       else if (q.sym) loadBnKlines(q, 200);
+      else if (q.kcode && krUrl) loadKrChart(q);
     }
     paintDetail();
   }
@@ -840,9 +946,13 @@ body.hm .foot { display: none; }
   function paintScale() {
     const r = hmRange();
     $('scale').innerHTML = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map(f => { const v = +(f * r).toFixed(1); return `<span style="background:${heatColor(v, r)}">${v > 0 ? '+' : ''}${v}%</span>`; }).join('');
-    $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금 · 색 = 등락률' : '미국 대형주 · 크기 = 대략적인 시가총액 · 색 = 전일 대비 등락률';
+    $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금 · 색 = 등락률'
+      : hmMode === 'kr' ? '한국 대형주 · 크기 = 대략적인 시가총액 · 색 = 전일 대비 등락률' : '미국 대형주 · 크기 = 대략적인 시가총액 · 색 = 전일 대비 등락률';
   }
   function heatGroups() {
+    if (hmMode === 'kr') {
+      return HEAT_KR.map(([sector, list]) => ({ name: sector, inds: [{ name: '', items: list.map(([c]) => { const q = inst.get('KR-' + c); return { v: q.cap, q }; }) }] }));
+    }
     if (hmMode === 'crypto') {
       const items = upbitCodes.map(m => inst.get('UP-' + m)).filter(q => q && q.val).map(q => ({ v: q.val, q }));
       return items.length ? [{ name: 'UPBIT KRW', inds: [{ name: '', items }] }] : [];
@@ -881,6 +991,13 @@ body.hm .foot { display: none; }
       $('breadth').textContent = '';
       return;
     }
+    if (hmMode === 'kr' && !krUrl) {
+      heatMsg.hidden = false;
+      heatMsg.innerHTML = '<div>한국 주식 히트맵은 한국투자증권 Open API 중계 서버가 있어야 볼 수 있어요.</div><button class="key" type="button">서버 주소 입력</button>';
+      heatMsg.querySelector('button').addEventListener('click', () => openSettings(false, 'krUrl'));
+      $('breadth').textContent = '';
+      return;
+    }
     const groups = heatGroups();
     if (!groups.length) { heatMsg.hidden = false; heatMsg.textContent = '시세를 불러오는 중이에요.'; return; }
     heatMsg.hidden = true;
@@ -900,12 +1017,14 @@ body.hm .foot { display: none; }
         for (const tr of squarify(ind.items, ir.x, ir.y + lab, ir.w, ir.h - lab)) {
           const q = tr.it.q, t = document.createElement('div');
           t.className = 'tile'; t.dataset.id = q.id; place(t, tr.x, tr.y, tr.w - 1, tr.h - 1);
-          const fs = Math.max(8, Math.min(38, Math.sqrt(tr.w * tr.h) / 5));
-          const showT = tr.w >= fs * q.code.length * 0.62 + 4 && tr.h >= fs + 2;
+          const label = q.tile || q.code, wf = /[^\x00-\x7f]/.test(label) ? 1.0 : 0.62;
+          // shrink long names to fit the tile width instead of hiding them
+          const fs = Math.min(38, Math.sqrt(tr.w * tr.h) / 5, (tr.w - 6) / (label.length * wf));
+          const showT = fs >= 8 && tr.h >= fs + 2;
           const showP = showT && tr.h >= fs * 2.1 && tr.w >= fs * 3.2;
           let pctEl = null;
           if (showT) {
-            const b = document.createElement('b'); b.style.fontSize = fs.toFixed(1) + 'px'; b.textContent = q.code; t.appendChild(b);
+            const b = document.createElement('b'); b.style.fontSize = fs.toFixed(1) + 'px'; b.textContent = label; t.appendChild(b);
             if (showP) { pctEl = document.createElement('span'); pctEl.style.fontSize = Math.max(8, fs * 0.5).toFixed(1) + 'px'; t.appendChild(pctEl); }
           }
           heat.appendChild(t);
@@ -938,12 +1057,12 @@ body.hm .foot { display: none; }
     const q = inst.get(id); if (!q) return;
     const tt = document.createElement('div'); tt.className = 'tt'; tt.textContent = q.code;
     const tp = document.createElement('div'); tp.className = 'tp';
-    tp.textContent = q.sec === 'US' ? `${q.sector} (${q.sectorKo}) › ${q.ind}` : q.name;
+    tp.textContent = q.sec === 'US' ? `${q.sector} (${q.sectorKo}) › ${q.ind}` : q.sec === 'KR' && q.kcode ? `${q.name} · ${q.sector}` : q.name;
     tip.textContent = ''; tip.append(tt, tp);
     const dl = document.createElement('dl');
     dl.innerHTML = stat('현재가', q.last == null ? '—' : (q.cur === 'KRW' ? px(q, q.last) + '원' : '$' + px(q, q.last)))
       + stat('등락률', fmtPct(q.pct), cls(q.pct))
-      + (q.sec === 'US' ? stat('시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
+      + (q.sec === 'US' ? stat('시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : q.sec === 'KR' ? stat('거래대금', fmtVal(q.val, 'KRW')) + stat('시가총액(대략)', fmtVal(q.cap * 1e12, 'KRW')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
       + stat('수신', hms(q.time));
     tip.append(dl);
     tip.hidden = false;
@@ -1013,11 +1132,26 @@ body.hm .foot { display: none; }
   }, 250);
 
   // ---------- settings ----------
-  function openSettings(focusKey) {
+  function openSettings(focusKey, field) {
     $('settings').hidden = false; $('setBtn').setAttribute('aria-expanded', 'true');
     $('fhKey').value = fhKey;
-    if (focusKey) $('fhKey').focus();
+    $('krUrl').value = store.get('tickr-kr-proxy') || '';
+    if (field) $(field).focus(); else if (focusKey) $('fhKey').focus();
   }
+  $('krSave').addEventListener('click', () => {
+    let v = $('krUrl').value.trim().replace(/\/+$/, '');
+    if (v && !/^https:\/\//.test(v)) { say('서버 주소는 https:// 로 시작해야 해요.', true); return; }
+    store.set('tickr-kr-proxy', v || null);
+    krUrl = v || KR_PROXY_DEFAULT;
+    startKR();
+    say(krUrl ? '한국 주식 서버 주소를 저장했어요. 시세를 불러오는 중이에요.' : '서버 주소를 지웠어요.');
+    if (view === 'heatmap') layoutHeat();
+  });
+  $('krDel').addEventListener('click', () => {
+    $('krUrl').value = ''; store.set('tickr-kr-proxy', null); krUrl = KR_PROXY_DEFAULT;
+    startKR(); say('한국 주식 서버 주소를 삭제했어요.');
+    if (view === 'heatmap') layoutHeat();
+  });
   $('setBtn').addEventListener('click', () => {
     const open = $('settings').hidden;
     if (open) openSettings(false); else { $('settings').hidden = true; $('setBtn').setAttribute('aria-expanded', 'false'); }
@@ -1050,9 +1184,11 @@ body.hm .foot { display: none; }
   const say = (t, err) => { msg.textContent = t; msg.className = 'msg' + (err ? ' err' : ''); };
   function findInst(raw) {
     const c = raw.replace(/^KRW-/, '');
-    const order = ['UPBIT', 'BINANCE', 'US', 'FX', 'KIMP'];
+    const order = ['US', 'KR', 'UPBIT', 'BINANCE', 'FX', 'KIMP'];
     const all = [...inst.values()];
     for (const sec of order) { const q = all.find(x => x.sec === sec && x.code === c); if (q) return q; }
+    const byName = all.find(x => x.sec === 'KR' && (x.name === raw || x.name.toUpperCase() === raw)) || all.find(x => x.name && x.name.toUpperCase() === raw);
+    if (byName) return byName;
     if (c.endsWith('USDT')) return inst.get('BN-' + c.slice(0, -4));
     return null;
   }
@@ -1061,15 +1197,15 @@ body.hm .foot { display: none; }
     const raw = cmd.value.trim().toUpperCase().replace(/<?GO>?$/, '').trim().replace(/[\s\/]/g, '');
     cmd.value = '';
     if (!raw) return;
-    if (raw === 'HELP') { say('BTC · ETHUSDT · AAPL · USDKRW → 상세 보기 · HEAT / BOARD → 화면 전환 · KEY → Finnhub 키 설정 · KR → 한국식 색상 전환'); return; }
+    if (raw === 'HELP') { say('AAPL · 005930 · 삼성전자 · BTC · ETHUSDT · USDKRW → 상세 보기 · HEAT / BOARD → 화면 전환 · KEY → Finnhub 키 설정 · KR → 한국식 색상 전환'); return; }
     if (raw === 'HEAT' || raw === 'HEATMAP' || raw === 'MAP') { setView('heatmap'); say('히트맵 화면'); return; }
     if (raw === 'BOARD') { setView('board'); say('시세판 화면'); return; }
     if (raw === 'KEY') { openSettings(true); return; }
     if (raw === 'KR') { krColors = !krColors; store.set('tickr-colors', krColors ? 'kr' : 'global'); applyColors(); say(krColors ? '상승 빨강 · 하락 파랑' : '상승 초록 · 하락 빨강'); return; }
     const q = findInst(raw);
     if (!q) { say(`'${raw}'을(를) 찾지 못했어요. 업비트 상위 60, 바이낸스 6, 미국 대형주 약 100개를 지원해요. HELP를 입력하면 사용법이 나와요.`, true); return; }
-    if (view === 'heatmap' && (q.sec === 'UPBIT' || q.sec === 'US')) {
-      const mode = q.sec === 'UPBIT' ? 'crypto' : 'us';
+    if (view === 'heatmap' && (q.sec === 'UPBIT' || q.sec === 'US' || (q.sec === 'KR' && q.kcode))) {
+      const mode = q.sec === 'UPBIT' ? 'crypto' : q.sec === 'KR' ? 'kr' : 'us';
       if (hmMode !== mode) setHm(mode);
       if (hitTile(q.id)) { say(`${q.code} ${q.name !== q.code ? q.name + ' ' : ''}${fmtPct(q.pct)}`); return; }
     }
@@ -1128,6 +1264,8 @@ body.hm .foot { display: none; }
   // ---------- start ----------
   if (krColors) applyColors();
   startFinnhub();
+  startKR();
+  if (!fhKey && krUrl) select('KR-005930');
   if (fhKey) {
     hmMode = 'us';
     document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us')));
