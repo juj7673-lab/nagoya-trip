@@ -198,7 +198,7 @@ body.hm .foot { display: none; }
     <button class="key" type="button" id="krSave">저장</button>
     <button class="key" type="button" id="krDel">삭제</button>
   </div>
-  <p>한국 주식은 한국투자증권 Open API를 중계하는 Cloudflare 서버가 필요해요. 만드는 방법은 <a href="https://github.com/juj7673-lab/nagoya-trip/blob/main/kis-worker/README.md" target="_blank" rel="noopener">설정 안내서</a>를 보세요.</p>
+  <p>한국·미국 주식은 한국투자증권 Open API를 중계하는 Cloudflare 서버에서 받아요. Finnhub 키는 중계 서버가 없을 때만 필요해요. 만드는 방법은 <a href="https://github.com/juj7673-lab/nagoya-trip/blob/main/kis-worker/README.md" target="_blank" rel="noopener">설정 안내서</a>를 보세요.</p>
   <p>키는 이 브라우저에만 저장되고 Finnhub 서버로만 전송돼요. 무료 키는 <a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a>에서 받을 수 있어요.</p>
   <div class="set-row">
     <span>색상</span>
@@ -249,7 +249,7 @@ body.hm .foot { display: none; }
 </section>
 <div class="tip" id="tip" hidden></div>
 
-<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 한국 주식 한국투자증권(3초 간격), 미국 주식·원/달러 환율 토스증권(키 등록 시, 3초 간격) 또는 Finnhub. 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
+<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 한국·미국 주식 한국투자증권(중계 서버 경유, 몇 초 간격). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
 
 <script>
 (() => {
@@ -308,7 +308,6 @@ body.hm .foot { display: none; }
     fx: { label: 'FX', state: 'connecting', note: '' },
     finnhub: { label: 'FINNHUB', state: 'off', note: '키 없음' },
     kis: { label: 'KIS', state: 'off', note: '서버 주소 없음' },
-    toss: { label: 'TOSS', state: 'off', note: '토스 키 없음' },
   };
   const STATE_KO = { live: '실시간 연결됨', poll: '주기적 조회 중', daily: '하루 1회 갱신', connecting: '연결 중', err: '연결 실패', off: '꺼짐' };
   function renderSrc() {
@@ -330,7 +329,7 @@ body.hm .foot { display: none; }
 
   // ---------- instruments ----------
   const SECTIONS = [
-    { id: 'US', label: 'US EQUITY', ko: '미국 주식 · Finnhub · 전일 종가 대비' },
+    { id: 'US', label: 'US EQUITY', ko: '미국 주식 · 전일 종가 대비' },
     { id: 'KR', label: 'KOREA EQUITY', ko: '한국 주식 · 한국투자증권 · 전일 종가 대비' },
     { id: 'UPBIT', label: 'CRYPTO · KRW', ko: '업비트 원화마켓 · 24시간 거래대금 상위 15' },
     { id: 'BINANCE', label: 'CRYPTO · USDT', ko: '바이낸스 · 24시간 기준' },
@@ -566,7 +565,7 @@ body.hm .foot { display: none; }
   }
 
   // ---------- FX ----------
-  let usdkrw = null, tossFxOn = false;
+  let usdkrw = null;
   const FX = [['USDKRW', '달러/원', r => r.KRW], ['JPYKRW', '100엔/원', r => r.KRW / r.JPY * 100], ['EURKRW', '유로/원', r => r.KRW / r.EUR]];
   for (const [c, n] of FX) addRow(mk('FX-' + c, { sec: 'FX', code: c, name: n, cur: 'KRW', dp: 2, src: '', basis: '변동폭은 제공되지 않음' }));
   async function initFx() {
@@ -582,8 +581,8 @@ body.hm .foot { display: none; }
       } catch (e2) { setSrc('fx', 'err', e2.message); }
     }
     if (rates) {
-      if (!tossFxOn) usdkrw = rates.KRW;
-      for (const [c, , f] of FX) { if (tossFxOn && c === 'USDKRW') continue; const q = inst.get('FX-' + c); q.src = src; upd(q, { last: f(rates) }, t); }
+      usdkrw = rates.KRW;
+      for (const [c, , f] of FX) { const q = inst.get('FX-' + c); q.src = src; upd(q, { last: f(rates) }, t); }
       setSrc('fx', 'daily', src + ' · ' + new Date(t).toLocaleString('ko-KR'));
       secNote.FX.textContent = '기준 ' + new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     }
@@ -660,7 +659,7 @@ body.hm .foot { display: none; }
   for (const [t, n] of US_BOARD) { if (!inst.has('US-' + t)) mk('US-' + t, { sec: 'US', code: t, name: n, cur: 'USD', dp: 2, src: 'Finnhub', basis: '전일 종가 대비' }); addRow(inst.get('US-' + t)); }
   const keyRow = document.createElement('tr');
   keyRow.className = 'keyrow';
-  keyRow.innerHTML = '<td colspan="10">미국 주식 시세를 보려면 중계 서버에 토스증권 키를 등록하거나 Finnhub 무료 API 키를 넣어야 해요. <button class="key" type="button">키 입력</button></td>';
+  keyRow.innerHTML = '<td colspan="10">미국 주식 시세를 보려면 중계 서버 주소나 Finnhub 무료 API 키가 필요해요. <button class="key" type="button">키 입력</button></td>';
   keyRow.querySelector('button').addEventListener('click', () => openSettings(true));
   secBody.US.insertBefore(keyRow, secBody.US.children[1]);
 
@@ -671,13 +670,13 @@ body.hm .foot { display: none; }
     if (fhWS) { const w = fhWS; fhWS = null; try { w.close(); } catch (_) {} }
     fhWSLive = false;
   }
-  let usToss = false, userPicked = false; // usToss: 미국 주식을 토스증권(중계 서버)에서 받는 중
-  const usReady = () => usToss || !!fhKey;
+  let usRelay = false, userPicked = false, capReal = false; // usRelay: 미국 주식을 중계 서버(한국투자증권)에서 받는 중
+  const usReady = () => usRelay || !!fhKey;
   function startFinnhub() {
     stopFinnhub();
     keyRow.hidden = usReady();
     secBody.US.querySelectorAll('tr.q').forEach(r => { r.hidden = !usReady(); });
-    if (usToss) { setSrc('finnhub', 'off', '토스증권 사용 중'); return; }
+    if (usRelay) { setSrc('finnhub', 'off', '한국투자증권 사용 중'); return; }
     if (!fhKey) { setSrc('finnhub', 'off', '키 없음'); return; }
     fhOn = true;
     setSrc('finnhub', 'connecting');
@@ -798,8 +797,8 @@ body.hm .foot { display: none; }
   function applyKr(q, it) {
     if (it.price == null) return;
     hit('kis');
+    if (q.last === it.price && q.prev === it.prev && q.val === it.value) return; // 변화가 없으면 그대로 둬요
     upd(q, { last: it.price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
-    setCap(q);
   }
   async function krRun(gen) {
     const codes = HEAT_KR.flatMap(([, l]) => l.map(x => x[0]));
@@ -832,116 +831,92 @@ body.hm .foot { display: none; }
   }
   function startKR() {
     krGen++;
-    startToss();
+    startUsRelay();
     krKeyRow.hidden = !!krUrl;
     secBody.KR.querySelectorAll('tr.q').forEach(r => { r.hidden = !krUrl; });
     if (!krUrl) { setSrc('kis', 'off', '서버 주소 없음'); secNote.KR.textContent = ''; return; }
     setSrc('kis', 'connecting');
     krRun(krGen);
   }
-  async function loadKrChart(q) {
+  async function loadKrChart(q, path) {
     try {
-      const d = await krFetch('/chart?code=' + q.kcode);
+      const d = await krFetch(path || '/chart?code=' + q.kcode);
       seedHist(q, (d.points || []).map(x => ({ m: Math.floor(Date.UTC(+x.t.slice(0, 4), +x.t.slice(4, 6) - 1, +x.t.slice(6, 8), +x.t.slice(8, 10) - 9, +x.t.slice(10, 12)) / 60000), p: x.p })));
     } catch (_) {}
   }
 
-  // ---------- TOSS (토스증권 Open API, 같은 중계 서버 경유) ----------
-  // 미국 주식 시세 · 원/달러 환율 · 발행주식수(시가총액 계산용)를 받아요
-  let tossGen = 0;
-  function setCap(q) { // 시가총액 = 발행주식수 × 현재가. 미국은 십억 달러, 한국은 조원 단위
-    if (q.shares && q.last) q.cap = q.sec === 'US' ? q.shares * q.last / 1e9 : q.shares * q.last / 1e12;
+  // ---------- 미국 주식: 한국투자증권 해외주식 시세 (같은 중계 서버) ----------
+  let relayGen = 0;
+  function usOpenNow() { // 미국 프리마켓~애프터마켓: 평일 04:00~20:00 (뉴욕 시간)
+    const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(new Date());
+    const wd = p.find(x => x.type === 'weekday').value, h = +p.find(x => x.type === 'hour').value % 24;
+    return wd !== 'Sat' && wd !== 'Sun' && h >= 4 && h < 20;
   }
-  async function startToss() {
-    const gen = ++tossGen, was = usToss;
-    usToss = false; tossFxOn = false;
+  async function startUsRelay() {
+    const gen = ++relayGen, was = usRelay;
+    usRelay = false;
     let h = null;
     if (krUrl) { try { h = await krFetch('/health'); } catch (_) {} }
-    if (gen !== tossGen) return;
-    if (!h || !h.toss) {
-      setSrc('toss', 'off', !krUrl ? '서버 주소 없음' : h ? '토스 키 없음' : '서버 응답 없음');
+    if (gen !== relayGen) return;
+    if (!h || !h.us) {
       if (was) { secKo.US.textContent = '미국 주식 · Finnhub · 전일 종가 대비'; startFinnhub(); }
       return;
     }
-    usToss = true;
-    setSrc('toss', 'connecting');
+    usRelay = true;
     startFinnhub(); // 미국 주식 줄을 보여 주고 Finnhub는 멈춰요
-    secKo.US.textContent = '미국 주식 · 토스증권 · 전일 종가 대비';
-    secKo.FX.textContent = '환율 · 달러/원은 토스증권 1분 갱신, 나머지는 하루 1회';
-    inst.forEach(q => { if (q.sec === 'US') { q.src = '토스증권'; q.full = false; } });
+    secKo.US.textContent = '미국 주식 · 한국투자증권 · 전일 종가 대비';
+    inst.forEach(q => { if (q.sec === 'US') { q.src = '한국투자증권'; q.full = false; } });
     if (!userPicked) {
       if (view !== 'heatmap') { hmMode = 'us'; document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us'))); }
       select('US-SPY');
     } else if (selected && inst.get(selected) && inst.get(selected).sec === 'US') select(selected);
-    tossMetaLoad(gen); tossFxLoop(gen); tossUsLoop(gen);
+    usRelayLoop(gen);
+    setTimeout(() => krCapLoad(gen), 4000);
     if (view === 'heatmap') layoutHeat();
   }
-  async function tossUsLoop(gen) {
-    const symbols = [...inst.values()].filter(q => q.sec === 'US').map(q => q.code);
-    let first = true;
-    while (gen === tossGen) {
-      let wait = 15000;
-      try {
-        const r = await krFetch('/us?symbols=' + symbols.join(','));
-        if (gen !== tossGen) return;
-        for (const it of r.items || []) {
-          const q = inst.get('US-' + it.code);
-          if (!q || it.price == null) continue;
-          hit('toss');
-          const f = { last: it.price };
-          if (it.prev) f.prev = it.prev;
-          upd(q, f, it.time || Date.now());
-          setCap(q);
-        }
-        setSrc('toss', r.open ? 'poll' : 'daily', r.open ? '3초마다 조회' : '장 마감 · 1분마다 확인');
-        secNote.US.textContent = r.pending ? `전일 종가 불러오는 중 · ${r.pending}종목 남음` : r.open ? '' : '장 마감 · 마지막 가격';
-        wait = r.pending ? 2500 : r.open ? 3000 : 60000;
-        if (first && view === 'heatmap' && hmMode === 'us') layoutHeat();
-        first = false;
-      } catch (e) {
-        setSrc('toss', 'err', e.message);
-        secNote.US.textContent = '토스 시세 오류: ' + e.message;
+  function applyUs(r) {
+    for (const it of r.items || []) {
+      const q = inst.get('US-' + it.code);
+      if (!q || it.price == null) continue;
+      hit('kis');
+      if (it.cap) { q.cap = it.cap / 1e9; capReal = true; } // 달러 → 십억 달러
+      if (q.last === it.price && q.prev === it.prev && q.hi === it.high) continue; // 변화가 없으면 그대로 둬요
+      upd(q, { last: it.price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
+    }
+  }
+  async function usRelayLoop(gen) {
+    // 시세판 종목은 매번, 나머지 히트맵 종목은 20개씩 돌아가며 조회해요 (한국투자증권 초당 호출 한도 때문)
+    const board = US_BOARD.map(b => b[0]);
+    const rest = Object.keys(usCaps).filter(c => !board.includes(c)).sort((a, b) => usCaps[b] - usCaps[a]);
+    const chunks = [];
+    for (let i = 0; i < rest.length; i += 20) chunks.push(rest.slice(i, i + 20));
+    let ci = 0, first = true;
+    while (gen === relayGen) {
+      let ok = false, err = '';
+      const get = async list => { try { applyUs(await krFetch('/us?symbols=' + list.join(','))); ok = true; } catch (e) { err = e.message; } };
+      await get(board);
+      for (let k = 0, n = first ? chunks.length : 1; k < n && gen === relayGen; k++) {
+        if (first) secNote.US.textContent = `시세 불러오는 중 · ${board.length + k * 20}/${board.length + rest.length}`;
+        await get(chunks[ci++ % chunks.length]);
       }
-      await sleep(wait);
+      if (gen !== relayGen) return;
+      if (first && view === 'heatmap' && hmMode === 'us') layoutHeat();
+      first = false;
+      const open = usOpenNow();
+      secNote.US.textContent = ok ? (open ? '' : '장 마감 · 마지막 가격') : '미국 시세 오류: ' + (err || '알 수 없음');
+      await sleep(ok ? (open ? 1500 : 60000) : 15000);
     }
   }
-  async function tossMetaLoad(gen) {
-    const all = [...inst.values()].filter(q => q.sec === 'US' || q.kcode);
-    for (let i = 0; i < all.length; i += 200) {
+  async function krCapLoad(gen) { // 한국 종목 시가총액 (히트맵 칸 크기용). 종목별 조회라 가끔만 불러요
+    const codes = HEAT_KR.flatMap(([, l]) => l.map(x => x[0]));
+    for (let i = 0; i < codes.length && gen === relayGen; i += 25) {
       try {
-        const r = await krFetch('/meta?symbols=' + all.slice(i, i + 200).map(q => q.code).join(','));
-        if (gen !== tossGen) return;
-        for (const it of r.items || []) {
-          const q = inst.get('US-' + it.code) || inst.get('KR-' + it.code);
-          if (!q) continue;
-          if (it.shares) { q.shares = it.shares; setCap(q); }
-          if (q.sec === 'US' && it.name && q.name === q.code) q.name = it.name;
-        }
+        const r = await krFetch('/quotes?detail=1&codes=' + codes.slice(i, i + 25).join(','));
+        for (const it of r.items || []) { const q = inst.get('KR-' + it.code); if (q && it.cap) { q.cap = it.cap / 1e4; capReal = true; } } // 억원 → 조원
       } catch (_) {}
     }
-    if (view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
-  }
-  async function tossFxLoop(gen) {
-    while (gen === tossGen) {
-      try {
-        const r = await krFetch('/fx');
-        if (gen !== tossGen) return;
-        if (r.rate) {
-          tossFxOn = true; usdkrw = r.rate;
-          const q = inst.get('FX-USDKRW');
-          q.src = '토스증권'; q.basis = '1분마다 갱신. 변동폭은 제공되지 않음';
-          hit('toss');
-          upd(q, { last: r.rate }, r.time || Date.now());
-        }
-      } catch (_) {}
-      await sleep(60000);
-    }
-  }
-  async function loadTossChart(q) {
-    try {
-      const d = await krFetch('/tchart?symbol=' + q.code);
-      seedHist(q, (d.points || []).map(x => ({ m: Math.floor(x.t / 60000), p: x.p })));
-    } catch (_) {}
+    if (gen === relayGen && view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
+    setTimeout(() => { if (gen === relayGen) krCapLoad(gen); }, 6 * 3600 * 1000);
   }
 
   // ---------- detail ----------
@@ -959,7 +934,7 @@ body.hm .foot { display: none; }
       if (q.market) loadUpbitCandles(q, 200);
       else if (q.sym) loadBnKlines(q, 200);
       else if (q.kcode && krUrl) loadKrChart(q);
-      else if (q.sec === 'US' && usToss) loadTossChart(q);
+      else if (q.sec === 'US' && usRelay) loadKrChart(q, '/uschart?symbol=' + q.code);
     }
     paintDetail();
   }
@@ -1051,7 +1026,7 @@ body.hm .foot { display: none; }
     const r = hmRange();
     $('scale').innerHTML = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map(f => { const v = +(f * r).toFixed(1); return `<span style="background:${heatColor(v, r)}">${v > 0 ? '+' : ''}${v}%</span>`; }).join('');
     $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금 · 색 = 등락률'
-      : `${hmMode === 'kr' ? '한국' : '미국'} 대형주 · 크기 = ${usToss ? '시가총액(발행주식수 × 현재가)' : '대략적인 시가총액'} · 색 = 전일 대비 등락률`;
+      : `${hmMode === 'kr' ? '한국' : '미국'} 대형주 · 크기 = ${capReal ? '시가총액' : '대략적인 시가총액'} · 색 = 전일 대비 등락률`;
   }
   function heatGroups() {
     if (hmMode === 'kr') {
@@ -1090,7 +1065,7 @@ body.hm .foot { display: none; }
     heat.textContent = ''; tiles.clear();
     if (hmMode === 'us' && !usReady()) {
       heatMsg.hidden = false;
-      heatMsg.innerHTML = '<div>미국 주식 히트맵은 토스증권 키를 중계 서버에 등록하거나 Finnhub 무료 API 키를 넣어야 볼 수 있어요.</div><button class="key" type="button">키 입력</button>';
+      heatMsg.innerHTML = '<div>미국 주식 히트맵은 중계 서버 주소나 Finnhub 무료 API 키가 있어야 볼 수 있어요.</div><button class="key" type="button">키 입력</button>';
       heatMsg.querySelector('button').addEventListener('click', () => openSettings(true));
       $('breadth').textContent = '';
       return;
@@ -1166,7 +1141,7 @@ body.hm .foot { display: none; }
     const dl = document.createElement('dl');
     dl.innerHTML = stat('현재가', q.last == null ? '—' : (q.cur === 'KRW' ? px(q, q.last) + '원' : '$' + px(q, q.last)))
       + stat('등락률', fmtPct(q.pct), cls(q.pct))
-      + (q.sec === 'US' ? stat(usToss ? '시가총액' : '시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : q.sec === 'KR' ? stat('거래대금', fmtVal(q.val, 'KRW')) + stat(usToss ? '시가총액' : '시가총액(대략)', fmtVal(q.cap * 1e12, 'KRW')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
+      + (q.sec === 'US' ? stat(capReal ? '시가총액' : '시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : q.sec === 'KR' ? stat('거래대금', fmtVal(q.val, 'KRW')) + stat(capReal ? '시가총액' : '시가총액(대략)', fmtVal(q.cap * 1e12, 'KRW')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
       + stat('수신', hms(q.time));
     tip.append(dl);
     tip.hidden = false;
@@ -1217,7 +1192,7 @@ body.hm .foot { display: none; }
   let rz;
   window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => view === 'heatmap' ? layoutHeat() : paintDetail()); });
   // crypto tile sizes follow 24h value, so re-layout once a minute while visible
-  setInterval(() => { if (view === 'heatmap' && !tipFor && (hmMode === 'crypto' || usToss)) layoutHeat(); }, 60000);
+  setInterval(() => { if (view === 'heatmap' && !tipFor && (hmMode === 'crypto' || capReal)) layoutHeat(); }, 60000);
 
   // ---------- render loop ----------
   setInterval(() => {
