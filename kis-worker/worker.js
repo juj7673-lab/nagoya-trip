@@ -3,7 +3,7 @@
 // 필요한 설정 (Cloudflare 대시보드 → Worker → Settings → Variables and Secrets)
 //   KIS_APPKEY     (Secret)  KIS Developers에서 받은 앱키
 //   KIS_APPSECRET  (Secret)  KIS Developers에서 받은 앱시크릿
-//   KIS_ENV        (Text)    "real"(실전투자 키) 또는 "mock"(모의투자 키). 없으면 real
+//   KIS_ENV        (Text)    "real"(실전투자 키), "mock"(모의투자 키), "auto"(자동 판별). 없으면 auto
 //   ALLOW_ORIGIN   (Text)    시세를 받아 갈 사이트 주소(쉼표로 여러 개). 없으면 아래 DEFAULT_ORIGINS
 // 선택 (권장): KV 네임스페이스를 TOKENS 라는 이름으로 연결하면 접근 토큰을 하루 동안 재사용해요.
 //
@@ -21,7 +21,10 @@ const DEFAULT_ORIGINS = ['https://juj7673-lab.github.io', 'null'];
 const INDEXES = [['0001', '코스피'], ['1001', '코스닥'], ['2001', '코스피200']];
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const base = env => BASE[env.KIS_ENV === 'mock' ? 'mock' : 'real'];
+// 'auto': 실전투자 서버에서 토큰이 안 나오면 모의투자 서버로 다시 시도해서 맞는 쪽을 기억해요
+let mode = null;
+const modeOf = env => mode || (env.KIS_ENV === 'mock' ? 'mock' : 'real');
+const base = env => BASE[modeOf(env)];
 
 // ---------- access token: memory → KV → issue (KIS allows one issue per minute) ----------
 let memToken = null;
@@ -32,26 +35,33 @@ async function getToken(env, force = false) {
   if (!force && fresh(memToken)) return memToken.token;
   if (!force && env.TOKENS) {
     const t = await env.TOKENS.get('token', 'json');
-    if (fresh(t)) { memToken = t; return t.token; }
+    if (fresh(t)) { memToken = t; if (t.mode) mode = t.mode; return t.token; }
   }
   if (!issuing) {
     issuing = (async () => {
-      const r = await fetch(base(env) + '/oauth2/tokenP', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json; charset=utf-8' },
-        body: JSON.stringify({ grant_type: 'client_credentials', appkey: env.KIS_APPKEY, appsecret: env.KIS_APPSECRET }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!d.access_token) throw new Error('토큰 발급 실패: ' + (d.error_description || d.msg1 || 'HTTP ' + r.status));
-      const exp = d.access_token_token_expired
-        ? Date.parse(d.access_token_token_expired.replace(' ', 'T') + '+09:00')
-        : Date.now() + 23 * 3600 * 1000;
-      memToken = { token: d.access_token, exp };
-      if (env.TOKENS) {
-        const ttl = Math.max(60, Math.floor((exp - Date.now()) / 1000) - 600);
-        await env.TOKENS.put('token', JSON.stringify(memToken), { expirationTtl: ttl });
+      const fixed = env.KIS_ENV === 'real' || env.KIS_ENV === 'mock';
+      const tries = mode ? [mode] : fixed ? [env.KIS_ENV] : ['real', 'mock'];
+      let lastErr = '';
+      for (const m of tries) {
+        const r = await fetch(BASE[m] + '/oauth2/tokenP', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ grant_type: 'client_credentials', appkey: env.KIS_APPKEY, appsecret: env.KIS_APPSECRET }),
+        }).catch(e => ({ json: async () => ({ msg1: String(e.message || e) }), status: 0 }));
+        const d = await r.json().catch(() => ({}));
+        if (!d.access_token) { lastErr = d.error_description || d.msg1 || 'HTTP ' + r.status; continue; }
+        mode = m;
+        const exp = d.access_token_token_expired
+          ? Date.parse(d.access_token_token_expired.replace(' ', 'T') + '+09:00')
+          : Date.now() + 23 * 3600 * 1000;
+        memToken = { token: d.access_token, exp, mode: m };
+        if (env.TOKENS) {
+          const ttl = Math.max(60, Math.floor((exp - Date.now()) / 1000) - 600);
+          await env.TOKENS.put('token', JSON.stringify(memToken), { expirationTtl: ttl });
+        }
+        return memToken.token;
       }
-      return memToken.token;
+      throw new Error('토큰 발급 실패: ' + lastErr);
     })().finally(() => { issuing = null; });
   }
   return issuing;
@@ -132,7 +142,7 @@ async function quotes(env, codes, debug) {
       kis(env, '/uapi/domestic-stock/v1/quotations/inquire-price', 'FHKST01010100', { FID_COND_MRKT_DIV_CODE: 'J', FID_INPUT_ISCD: c })
         .then(d => normStock(d.output, c)).catch(() => null)));
     items.push(...part.filter(Boolean));
-    if (i + 8 < codes.length) await sleep(env.KIS_ENV === 'mock' ? 1100 : 450);
+    if (i + 8 < codes.length) await sleep(modeOf(env) === 'mock' ? 1100 : 450);
   }
   return { source: 'inquire-price', items };
 }
@@ -176,7 +186,7 @@ async function chart(env, code) {
     if (earliest <= '090000') break;
     const t = new Date(Date.UTC(2000, 0, 1, +earliest.slice(0, 2), +earliest.slice(2, 4) - 1, 0));
     hour = t.toISOString().slice(11, 19).replace(/:/g, '');
-    await sleep(env.KIS_ENV === 'mock' ? 600 : 120);
+    await sleep(modeOf(env) === 'mock' ? 600 : 120);
   }
   const points = [...seen.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([t, p]) => ({ t, p }));
   return { points };
@@ -214,7 +224,7 @@ export default {
     const url = new URL(req.url);
     try {
       if (url.pathname === '/health') {
-        return json({ ok: !!(env.KIS_APPKEY && env.KIS_APPSECRET), env: env.KIS_ENV === 'mock' ? 'mock' : 'real', kv: !!env.TOKENS,
+        return json({ ok: !!(env.KIS_APPKEY && env.KIS_APPSECRET), env: mode || env.KIS_ENV || 'auto', kv: !!env.TOKENS,
           missing: ['KIS_APPKEY', 'KIS_APPSECRET'].filter(k => !env[k]) }, 200, h);
       }
       if (!env.KIS_APPKEY || !env.KIS_APPSECRET) return json({ error: 'KIS_APPKEY와 KIS_APPSECRET를 Worker 설정에 등록하세요' }, 500, h);
