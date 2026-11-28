@@ -249,7 +249,7 @@ body.hm .foot { display: none; }
 </section>
 <div class="tip" id="tip" hidden></div>
 
-<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 미국 주식 Finnhub(키 입력 시), 한국 주식 한국투자증권(중계 서버 설정 시, 3초 간격). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
+<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 한국 주식 한국투자증권(3초 간격), 미국 주식·원/달러 환율 토스증권(키 등록 시, 3초 간격) 또는 Finnhub. 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
 
 <script>
 (() => {
@@ -308,6 +308,7 @@ body.hm .foot { display: none; }
     fx: { label: 'FX', state: 'connecting', note: '' },
     finnhub: { label: 'FINNHUB', state: 'off', note: '키 없음' },
     kis: { label: 'KIS', state: 'off', note: '서버 주소 없음' },
+    toss: { label: 'TOSS', state: 'off', note: '토스 키 없음' },
   };
   const STATE_KO = { live: '실시간 연결됨', poll: '주기적 조회 중', daily: '하루 1회 갱신', connecting: '연결 중', err: '연결 실패', off: '꺼짐' };
   function renderSrc() {
@@ -370,14 +371,14 @@ body.hm .foot { display: none; }
   }
 
   // ---------- table ----------
-  const table = $('tbl'), secBody = {}, secNote = {};
+  const table = $('tbl'), secBody = {}, secNote = {}, secKo = {};
   for (const s of SECTIONS) {
     const tb = document.createElement('tbody');
     tb.dataset.sec = s.id;
     const tr = document.createElement('tr'); tr.className = 'sec';
     const td = document.createElement('td'); td.colSpan = 10;
     td.append(s.label);
-    const sp = document.createElement('span'); sp.textContent = s.ko; td.append(sp);
+    const sp = document.createElement('span'); sp.textContent = s.ko; td.append(sp); secKo[s.id] = sp;
     const em = document.createElement('em'); td.append(em); secNote[s.id] = em;
     tr.append(td); tb.append(tr); table.append(tb); secBody[s.id] = tb;
   }
@@ -387,7 +388,7 @@ body.hm .foot { display: none; }
     r.innerHTML = '<td class="code"></td><td class="name"></td><td class="last"></td><td class="chg"></td><td class="pct"></td><td class="hi"></td><td class="lo"></td><td class="val"></td><td class="spark"><svg width="84" height="20" viewBox="0 0 84 20"><polyline fill="none" stroke-width="1.2" points=""/></svg></td><td class="t"></td>';
     const c = r.children;
     c[0].textContent = q.code; c[1].textContent = q.name; c[1].title = q.name;
-    r.addEventListener('click', () => select(q.id));
+    r.addEventListener('click', () => { userPicked = true; select(q.id); });
     secBody[q.sec].appendChild(r);
     q.row = { tr: r, last: c[2], chg: c[3], pct: c[4], hi: c[5], lo: c[6], val: c[7], line: c[8].querySelector('polyline'), t: c[9] };
     paintRow(q);
@@ -565,7 +566,7 @@ body.hm .foot { display: none; }
   }
 
   // ---------- FX ----------
-  let usdkrw = null;
+  let usdkrw = null, tossFxOn = false;
   const FX = [['USDKRW', '달러/원', r => r.KRW], ['JPYKRW', '100엔/원', r => r.KRW / r.JPY * 100], ['EURKRW', '유로/원', r => r.KRW / r.EUR]];
   for (const [c, n] of FX) addRow(mk('FX-' + c, { sec: 'FX', code: c, name: n, cur: 'KRW', dp: 2, src: '', basis: '변동폭은 제공되지 않음' }));
   async function initFx() {
@@ -581,8 +582,8 @@ body.hm .foot { display: none; }
       } catch (e2) { setSrc('fx', 'err', e2.message); }
     }
     if (rates) {
-      usdkrw = rates.KRW;
-      for (const [c, , f] of FX) { const q = inst.get('FX-' + c); q.src = src; upd(q, { last: f(rates) }, t); }
+      if (!tossFxOn) usdkrw = rates.KRW;
+      for (const [c, , f] of FX) { if (tossFxOn && c === 'USDKRW') continue; const q = inst.get('FX-' + c); q.src = src; upd(q, { last: f(rates) }, t); }
       setSrc('fx', 'daily', src + ' · ' + new Date(t).toLocaleString('ko-KR'));
       secNote.FX.textContent = '기준 ' + new Date(t).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     }
@@ -659,7 +660,7 @@ body.hm .foot { display: none; }
   for (const [t, n] of US_BOARD) { if (!inst.has('US-' + t)) mk('US-' + t, { sec: 'US', code: t, name: n, cur: 'USD', dp: 2, src: 'Finnhub', basis: '전일 종가 대비' }); addRow(inst.get('US-' + t)); }
   const keyRow = document.createElement('tr');
   keyRow.className = 'keyrow';
-  keyRow.innerHTML = '<td colspan="10">미국 주식 시세를 보려면 Finnhub 무료 API 키가 필요해요. <button class="key" type="button">키 입력</button></td>';
+  keyRow.innerHTML = '<td colspan="10">미국 주식 시세를 보려면 중계 서버에 토스증권 키를 등록하거나 Finnhub 무료 API 키를 넣어야 해요. <button class="key" type="button">키 입력</button></td>';
   keyRow.querySelector('button').addEventListener('click', () => openSettings(true));
   secBody.US.insertBefore(keyRow, secBody.US.children[1]);
 
@@ -670,10 +671,13 @@ body.hm .foot { display: none; }
     if (fhWS) { const w = fhWS; fhWS = null; try { w.close(); } catch (_) {} }
     fhWSLive = false;
   }
+  let usToss = false, userPicked = false; // usToss: 미국 주식을 토스증권(중계 서버)에서 받는 중
+  const usReady = () => usToss || !!fhKey;
   function startFinnhub() {
     stopFinnhub();
-    keyRow.hidden = !!fhKey;
-    secBody.US.querySelectorAll('tr.q').forEach(r => { r.hidden = !fhKey; });
+    keyRow.hidden = usReady();
+    secBody.US.querySelectorAll('tr.q').forEach(r => { r.hidden = !usReady(); });
+    if (usToss) { setSrc('finnhub', 'off', '토스증권 사용 중'); return; }
     if (!fhKey) { setSrc('finnhub', 'off', '키 없음'); return; }
     fhOn = true;
     setSrc('finnhub', 'connecting');
@@ -794,8 +798,8 @@ body.hm .foot { display: none; }
   function applyKr(q, it) {
     if (it.price == null) return;
     hit('kis');
-    if (it.cap) q.cap = it.cap / 1e4; // 억원 → 조원
     upd(q, { last: it.price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
+    setCap(q);
   }
   async function krRun(gen) {
     const codes = HEAT_KR.flatMap(([, l]) => l.map(x => x[0]));
@@ -828,6 +832,7 @@ body.hm .foot { display: none; }
   }
   function startKR() {
     krGen++;
+    startToss();
     krKeyRow.hidden = !!krUrl;
     secBody.KR.querySelectorAll('tr.q').forEach(r => { r.hidden = !krUrl; });
     if (!krUrl) { setSrc('kis', 'off', '서버 주소 없음'); secNote.KR.textContent = ''; return; }
@@ -838,6 +843,104 @@ body.hm .foot { display: none; }
     try {
       const d = await krFetch('/chart?code=' + q.kcode);
       seedHist(q, (d.points || []).map(x => ({ m: Math.floor(Date.UTC(+x.t.slice(0, 4), +x.t.slice(4, 6) - 1, +x.t.slice(6, 8), +x.t.slice(8, 10) - 9, +x.t.slice(10, 12)) / 60000), p: x.p })));
+    } catch (_) {}
+  }
+
+  // ---------- TOSS (토스증권 Open API, 같은 중계 서버 경유) ----------
+  // 미국 주식 시세 · 원/달러 환율 · 발행주식수(시가총액 계산용)를 받아요
+  let tossGen = 0;
+  function setCap(q) { // 시가총액 = 발행주식수 × 현재가. 미국은 십억 달러, 한국은 조원 단위
+    if (q.shares && q.last) q.cap = q.sec === 'US' ? q.shares * q.last / 1e9 : q.shares * q.last / 1e12;
+  }
+  async function startToss() {
+    const gen = ++tossGen, was = usToss;
+    usToss = false; tossFxOn = false;
+    let h = null;
+    if (krUrl) { try { h = await krFetch('/health'); } catch (_) {} }
+    if (gen !== tossGen) return;
+    if (!h || !h.toss) {
+      setSrc('toss', 'off', !krUrl ? '서버 주소 없음' : h ? '토스 키 없음' : '서버 응답 없음');
+      if (was) { secKo.US.textContent = '미국 주식 · Finnhub · 전일 종가 대비'; startFinnhub(); }
+      return;
+    }
+    usToss = true;
+    setSrc('toss', 'connecting');
+    startFinnhub(); // 미국 주식 줄을 보여 주고 Finnhub는 멈춰요
+    secKo.US.textContent = '미국 주식 · 토스증권 · 전일 종가 대비';
+    secKo.FX.textContent = '환율 · 달러/원은 토스증권 1분 갱신, 나머지는 하루 1회';
+    inst.forEach(q => { if (q.sec === 'US') { q.src = '토스증권'; q.full = false; } });
+    if (!userPicked) {
+      if (view !== 'heatmap') { hmMode = 'us'; document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us'))); }
+      select('US-SPY');
+    } else if (selected && inst.get(selected) && inst.get(selected).sec === 'US') select(selected);
+    tossMetaLoad(gen); tossFxLoop(gen); tossUsLoop(gen);
+    if (view === 'heatmap') layoutHeat();
+  }
+  async function tossUsLoop(gen) {
+    const symbols = [...inst.values()].filter(q => q.sec === 'US').map(q => q.code);
+    let first = true;
+    while (gen === tossGen) {
+      let wait = 15000;
+      try {
+        const r = await krFetch('/us?symbols=' + symbols.join(','));
+        if (gen !== tossGen) return;
+        for (const it of r.items || []) {
+          const q = inst.get('US-' + it.code);
+          if (!q || it.price == null) continue;
+          hit('toss');
+          const f = { last: it.price };
+          if (it.prev) f.prev = it.prev;
+          upd(q, f, it.time || Date.now());
+          setCap(q);
+        }
+        setSrc('toss', r.open ? 'poll' : 'daily', r.open ? '3초마다 조회' : '장 마감 · 1분마다 확인');
+        secNote.US.textContent = r.pending ? `전일 종가 불러오는 중 · ${r.pending}종목 남음` : r.open ? '' : '장 마감 · 마지막 가격';
+        wait = r.pending ? 2500 : r.open ? 3000 : 60000;
+        if (first && view === 'heatmap' && hmMode === 'us') layoutHeat();
+        first = false;
+      } catch (e) {
+        setSrc('toss', 'err', e.message);
+        secNote.US.textContent = '토스 시세 오류: ' + e.message;
+      }
+      await sleep(wait);
+    }
+  }
+  async function tossMetaLoad(gen) {
+    const all = [...inst.values()].filter(q => q.sec === 'US' || q.kcode);
+    for (let i = 0; i < all.length; i += 200) {
+      try {
+        const r = await krFetch('/meta?symbols=' + all.slice(i, i + 200).map(q => q.code).join(','));
+        if (gen !== tossGen) return;
+        for (const it of r.items || []) {
+          const q = inst.get('US-' + it.code) || inst.get('KR-' + it.code);
+          if (!q) continue;
+          if (it.shares) { q.shares = it.shares; setCap(q); }
+          if (q.sec === 'US' && it.name && q.name === q.code) q.name = it.name;
+        }
+      } catch (_) {}
+    }
+    if (view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
+  }
+  async function tossFxLoop(gen) {
+    while (gen === tossGen) {
+      try {
+        const r = await krFetch('/fx');
+        if (gen !== tossGen) return;
+        if (r.rate) {
+          tossFxOn = true; usdkrw = r.rate;
+          const q = inst.get('FX-USDKRW');
+          q.src = '토스증권'; q.basis = '1분마다 갱신. 변동폭은 제공되지 않음';
+          hit('toss');
+          upd(q, { last: r.rate }, r.time || Date.now());
+        }
+      } catch (_) {}
+      await sleep(60000);
+    }
+  }
+  async function loadTossChart(q) {
+    try {
+      const d = await krFetch('/tchart?symbol=' + q.code);
+      seedHist(q, (d.points || []).map(x => ({ m: Math.floor(x.t / 60000), p: x.p })));
     } catch (_) {}
   }
 
@@ -856,6 +959,7 @@ body.hm .foot { display: none; }
       if (q.market) loadUpbitCandles(q, 200);
       else if (q.sym) loadBnKlines(q, 200);
       else if (q.kcode && krUrl) loadKrChart(q);
+      else if (q.sec === 'US' && usToss) loadTossChart(q);
     }
     paintDetail();
   }
@@ -947,7 +1051,7 @@ body.hm .foot { display: none; }
     const r = hmRange();
     $('scale').innerHTML = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map(f => { const v = +(f * r).toFixed(1); return `<span style="background:${heatColor(v, r)}">${v > 0 ? '+' : ''}${v}%</span>`; }).join('');
     $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금 · 색 = 등락률'
-      : hmMode === 'kr' ? '한국 대형주 · 크기 = 대략적인 시가총액 · 색 = 전일 대비 등락률' : '미국 대형주 · 크기 = 대략적인 시가총액 · 색 = 전일 대비 등락률';
+      : `${hmMode === 'kr' ? '한국' : '미국'} 대형주 · 크기 = ${usToss ? '시가총액(발행주식수 × 현재가)' : '대략적인 시가총액'} · 색 = 전일 대비 등락률`;
   }
   function heatGroups() {
     if (hmMode === 'kr') {
@@ -984,9 +1088,9 @@ body.hm .foot { display: none; }
   function layoutHeat() {
     paintScale();
     heat.textContent = ''; tiles.clear();
-    if (hmMode === 'us' && !fhKey) {
+    if (hmMode === 'us' && !usReady()) {
       heatMsg.hidden = false;
-      heatMsg.innerHTML = '<div>미국 주식 히트맵은 Finnhub 무료 API 키가 있어야 볼 수 있어요.</div><button class="key" type="button">키 입력</button>';
+      heatMsg.innerHTML = '<div>미국 주식 히트맵은 토스증권 키를 중계 서버에 등록하거나 Finnhub 무료 API 키를 넣어야 볼 수 있어요.</div><button class="key" type="button">키 입력</button>';
       heatMsg.querySelector('button').addEventListener('click', () => openSettings(true));
       $('breadth').textContent = '';
       return;
@@ -1062,7 +1166,7 @@ body.hm .foot { display: none; }
     const dl = document.createElement('dl');
     dl.innerHTML = stat('현재가', q.last == null ? '—' : (q.cur === 'KRW' ? px(q, q.last) + '원' : '$' + px(q, q.last)))
       + stat('등락률', fmtPct(q.pct), cls(q.pct))
-      + (q.sec === 'US' ? stat('시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : q.sec === 'KR' ? stat('거래대금', fmtVal(q.val, 'KRW')) + stat('시가총액(대략)', fmtVal(q.cap * 1e12, 'KRW')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
+      + (q.sec === 'US' ? stat(usToss ? '시가총액' : '시가총액(대략)', fmtVal(q.cap * 1e9, 'USD')) : q.sec === 'KR' ? stat('거래대금', fmtVal(q.val, 'KRW')) + stat(usToss ? '시가총액' : '시가총액(대략)', fmtVal(q.cap * 1e12, 'KRW')) : stat('24시간 거래대금', fmtVal(q.val, q.cur)))
       + stat('수신', hms(q.time));
     tip.append(dl);
     tip.hidden = false;
@@ -1079,7 +1183,7 @@ body.hm .foot { display: none; }
   heat.addEventListener('pointerleave', () => { tipFor = null; tip.hidden = true; });
   heat.addEventListener('click', e => {
     const t = e.target.closest('.tile'); if (!t) return;
-    setView('board'); select(t.dataset.id, true);
+    userPicked = true; setView('board'); select(t.dataset.id, true);
   });
   let hitTimer;
   function hitTile(id) {
@@ -1113,7 +1217,7 @@ body.hm .foot { display: none; }
   let rz;
   window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => view === 'heatmap' ? layoutHeat() : paintDetail()); });
   // crypto tile sizes follow 24h value, so re-layout once a minute while visible
-  setInterval(() => { if (view === 'heatmap' && hmMode === 'crypto' && !tipFor) layoutHeat(); }, 60000);
+  setInterval(() => { if (view === 'heatmap' && !tipFor && (hmMode === 'crypto' || usToss)) layoutHeat(); }, 60000);
 
   // ---------- render loop ----------
   setInterval(() => {
@@ -1210,7 +1314,7 @@ body.hm .foot { display: none; }
       if (hitTile(q.id)) { say(`${q.code} ${q.name !== q.code ? q.name + ' ' : ''}${fmtPct(q.pct)}`); return; }
     }
     if (view !== 'board') setView('board');
-    select(q.id, true);
+    userPicked = true; select(q.id, true);
     say(`${q.code} ${q.name} 상세 보기` + (q.row ? '' : ' (시세판 목록 밖 종목이에요)'));
   });
   document.addEventListener('keydown', e => {
@@ -1223,7 +1327,7 @@ body.hm .foot { display: none; }
       if (!list.length) return;
       const idx = list.findIndex(q => q.id === selected);
       const next = list[(idx + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length];
-      select(next.id, true);
+      userPicked = true; select(next.id, true);
     }
   });
 
