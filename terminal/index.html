@@ -165,6 +165,18 @@ body.hm .foot { display: none; }
 
 .foot { color: var(--dim); font-family: var(--sans); font-size: 11px; margin: 0; }
 
+/* lock screen */
+.lock { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 24px 16px; overflow: auto; font-family: var(--sans); }
+.lock form { width: 100%; max-width: 360px; display: flex; flex-direction: column; gap: 14px; }
+.lock h1 { margin: 0; font-size: 20px; color: #fff; }
+.lock p { margin: 0; color: var(--dim); font-size: 13px; line-height: 1.6; }
+.lock label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--fg); }
+.lock input { font: 16px var(--mono); padding: 10px; background: var(--panel); border: 1px solid #2a363e; color: #fff; width: 100%; }
+.lock .primary { font: 600 15px var(--sans); padding: 11px; background: var(--amber); color: var(--amber-ink); border: 0; cursor: pointer; }
+.lock .primary:disabled { opacity: .5; cursor: default; }
+.lock .link { background: none; border: 0; color: var(--amber); font: 13px var(--sans); cursor: pointer; padding: 0; text-align: left; text-decoration: underline; }
+.lock .lmsg { min-height: 1.5em; font-size: 13px; color: #ff9aa3; }
+
 @media (prefers-reduced-motion: reduce) {
   td.flash-up, td.flash-down { animation: none; }
   .tile { transition: none; }
@@ -204,6 +216,10 @@ body.hm .foot { display: none; }
     <span>색상</span>
     <button class="key" type="button" id="colGlobal" aria-pressed="true">상승 초록 · 하락 빨강</button>
     <button class="key" type="button" id="colKr" aria-pressed="false">상승 빨강 · 하락 파랑</button>
+  </div>
+  <div class="set-row">
+    <span>잠금</span>
+    <button class="key" type="button" id="lockNow">지금 잠그기 (로그아웃)</button>
   </div>
 </section>
 
@@ -248,6 +264,20 @@ body.hm .foot { display: none; }
   </div>
 </section>
 <div class="tip" id="tip" hidden></div>
+
+<div class="lock" id="lock" hidden>
+  <form id="lockForm" autocomplete="on">
+    <span class="brand" style="align-self:flex-start">TICKR</span>
+    <h1 id="lockTitle">비밀번호 입력</h1>
+    <p id="lockDesc"></p>
+    <label id="lockSecWrap" hidden>한국투자증권 앱시크릿<input id="lockSec" type="password" autocomplete="off" spellcheck="false"></label>
+    <label><span id="lockPwLabel">비밀번호</span><input id="lockPw" type="password" autocomplete="current-password" minlength="8"></label>
+    <label id="lockPw2Wrap" hidden>비밀번호 한 번 더<input id="lockPw2" type="password" autocomplete="new-password" minlength="8"></label>
+    <div class="lmsg" id="lockMsg" role="alert"></div>
+    <button class="primary" id="lockGo" type="submit">열기</button>
+    <button class="link" id="lockAlt" type="button">비밀번호를 잊었어요</button>
+  </form>
+</div>
 
 <p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 한국·미국 주식 한국투자증권(중계 서버 경유, 몇 초 간격). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
 
@@ -787,9 +817,15 @@ body.hm .foot { display: none; }
   }
   async function krFetch(path) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 15000);
+    const used = krToken;
     try {
-      const r = await fetch(krUrl + path, { signal: ac.signal });
+      const r = await fetch(krUrl + path, { signal: ac.signal, headers: used ? { authorization: 'Bearer ' + used } : {} });
       const d = await r.json().catch(() => ({}));
+      if (r.status === 401) { // 로그인이 풀렸거나 비밀번호가 바뀌었어요
+        // 그 사이에 새로 로그인했다면(토큰이 바뀌었다면) 예전 요청의 거절은 무시해요
+        if (used === krToken) { setToken(''); store.set(CACHE_KEY, null); relayReady = false; krGen++; relayGen++; showLock('login'); }
+        throw new Error('로그인이 필요해요');
+      }
       if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
       return d;
     } finally { clearTimeout(t); }
@@ -829,14 +865,30 @@ body.hm .foot { display: none; }
       await sleep(ok ? (open ? 3000 : 60000) : 15000);
     }
   }
-  function startKR() {
-    krGen++;
-    startUsRelay();
+  async function startKR() {
+    const gen = ++krGen;
     krKeyRow.hidden = !!krUrl;
     secBody.KR.querySelectorAll('tr.q').forEach(r => { r.hidden = !krUrl; });
-    if (!krUrl) { setSrc('kis', 'off', '서버 주소 없음'); secNote.KR.textContent = ''; return; }
+    if (!krUrl) { setSrc('kis', 'off', '서버 주소 없음'); secNote.KR.textContent = ''; startUsRelay(null); hideLock(); return; }
     setSrc('kis', 'connecting');
-    krRun(krGen);
+    let h = null;
+    try { h = await getJSON(krUrl + '/health'); } catch (_) {}
+    if (gen !== krGen) return;
+    if (!h) { // 서버가 답하지 않으면 잠시 뒤 다시 시도해요
+      setSrc('kis', 'err', '서버 응답 없음');
+      secNote.KR.textContent = '중계 서버가 응답하지 않아요. 10초 뒤 다시 시도해요.';
+      setTimeout(() => { if (gen === krGen) startKR(); }, 10000);
+      return;
+    }
+    store.set('tickr-protected', h.auth ? '1' : null);
+    if (h.auth === false && h.kv) { relayGen++; relayReady = false; showLock('create'); return; }
+    if (h.auth && !krToken) { relayGen++; relayReady = false; showLock('login'); return; }
+    hideLock();
+    relayReady = true;
+    startUsRelay(h);
+    krRun(gen);
+    const cur = inst.get(selected);
+    if (cur && cur.kcode && !cur.full) select(selected); // 잠금이 풀린 뒤에 차트를 불러와요
   }
   async function loadKrChart(q, path) {
     try {
@@ -852,12 +904,9 @@ body.hm .foot { display: none; }
     const wd = p.find(x => x.type === 'weekday').value, h = +p.find(x => x.type === 'hour').value % 24;
     return wd !== 'Sat' && wd !== 'Sun' && h >= 4 && h < 20;
   }
-  async function startUsRelay() {
+  function startUsRelay(h) {
     const gen = ++relayGen, was = usRelay;
     usRelay = false;
-    let h = null;
-    if (krUrl) { try { h = await krFetch('/health'); } catch (_) {} }
-    if (gen !== relayGen) return;
     if (!h || !h.us) {
       if (was) { secKo.US.textContent = '미국 주식 · Finnhub · 전일 종가 대비'; startFinnhub(); }
       return;
@@ -919,6 +968,54 @@ body.hm .foot { display: none; }
     setTimeout(() => { if (gen === relayGen) krCapLoad(gen); }, 6 * 3600 * 1000);
   }
 
+  // ---------- 잠금 화면 (비밀번호) ----------
+  // 시세는 중계 서버가 로그인 토큰을 확인한 뒤에만 내려 줘요. 이 화면은 그 토큰을 받는 창구예요.
+  let krToken = store.get('tickr-token') || '', lockMode = '', relayReady = false; // relayReady: 중계 서버에 요청해도 되는 상태
+  function setToken(t) { krToken = t || ''; store.set('tickr-token', krToken || null); }
+  function hideLock() { $('lock').hidden = true; lockMode = ''; }
+  function showLock(mode) {
+    lockMode = mode;
+    const T = {
+      login: ['비밀번호 입력', '한국·미국 주식 시세는 비밀번호를 넣어야 볼 수 있어요.', '비밀번호', '열기', '비밀번호를 잊었어요'],
+      create: ['비밀번호 만들기', '이 시세 터미널을 나만 볼 수 있게 잠가요. 8자 이상으로 정해 주세요. 다음부터 이 비밀번호로 들어와요.', '새 비밀번호', '비밀번호 만들기', ''],
+      reset: ['비밀번호 다시 정하기', '한국투자증권 앱시크릿으로 본인 확인을 하고 새 비밀번호를 정해요.', '새 비밀번호', '다시 정하기', '로그인으로 돌아가기'],
+    }[mode];
+    $('lockTitle').textContent = T[0]; $('lockDesc').textContent = T[1]; $('lockPwLabel').textContent = T[2]; $('lockGo').textContent = T[3];
+    $('lockAlt').textContent = T[4]; $('lockAlt').hidden = !T[4];
+    $('lockPw2Wrap').hidden = mode === 'login'; $('lockSecWrap').hidden = mode !== 'reset';
+    $('lockPw').autocomplete = mode === 'login' ? 'current-password' : 'new-password';
+    $('lockPw').value = ''; $('lockPw2').value = ''; $('lockSec').value = ''; $('lockMsg').textContent = '';
+    const was = $('lock').hidden;
+    $('lock').hidden = false;
+    if (was) (mode === 'reset' ? $('lockSec') : $('lockPw')).focus();
+  }
+  $('lockAlt').addEventListener('click', () => showLock(lockMode === 'reset' ? 'login' : 'reset'));
+  $('lockForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const pw = $('lockPw').value, msg = t => { $('lockMsg').textContent = t; };
+    if (pw.length < 8) { msg('비밀번호는 8자 이상이어야 해요.'); return; }
+    if (lockMode !== 'login' && pw !== $('lockPw2').value) { msg('두 칸의 비밀번호가 서로 달라요.'); return; }
+    const body = { password: pw };
+    if (lockMode === 'reset') { body.appsecret = $('lockSec').value.trim(); if (!body.appsecret) { msg('앱시크릿을 넣어 주세요.'); return; } }
+    const path = { login: '/auth/login', create: '/auth/setup', reset: '/auth/reset' }[lockMode];
+    $('lockGo').disabled = true; msg('');
+    try {
+      const r = await fetch(krUrl + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.token) { setToken(d.token); hideLock(); startKR(); say(lockMode === 'login' ? '' : '비밀번호를 저장했어요.'); }
+      else if (r.status === 409 && lockMode === 'create') { showLock('login'); msg('이미 비밀번호가 있어요. 그 비밀번호를 넣어 주세요.'); }
+      else msg(d.error || '처리하지 못했어요. 잠시 뒤 다시 해 주세요.');
+    } catch (_) { msg('서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요.'); }
+    $('lockGo').disabled = false;
+  });
+  $('lockNow').addEventListener('click', () => {
+    if (store.get('tickr-protected') !== '1') { say('아직 비밀번호가 없어요.', true); return; }
+    setToken(''); krGen++; relayGen++;
+    showLock('login');
+    store.set(CACHE_KEY, null);
+    location.reload(); // 화면에 남아 있던 시세를 지우고 잠금 화면만 남겨요
+  });
+
   // ---------- detail ----------
   let selected = null;
   const canvas = $('chart'), ctx = canvas.getContext('2d');
@@ -930,11 +1027,10 @@ body.hm .foot { display: none; }
     if (!q) return;
     if (q.row) { q.row.tr.classList.add('on'); if (scroll) q.row.tr.scrollIntoView({ block: 'nearest' }); }
     if (!q.full) { // load a longer 1-minute history for the chart
-      q.full = true;
-      if (q.market) loadUpbitCandles(q, 200);
-      else if (q.sym) loadBnKlines(q, 200);
-      else if (q.kcode && krUrl) loadKrChart(q);
-      else if (q.sec === 'US' && usRelay) loadKrChart(q, '/uschart?symbol=' + q.code);
+      if (q.market) { q.full = true; loadUpbitCandles(q, 200); }
+      else if (q.sym) { q.full = true; loadBnKlines(q, 200); }
+      else if (relayReady && q.kcode && krUrl) { q.full = true; loadKrChart(q); }
+      else if (relayReady && q.sec === 'US' && usRelay) { q.full = true; loadKrChart(q, '/uschart?symbol=' + q.code); }
     }
     paintDetail();
   }
@@ -1317,6 +1413,7 @@ body.hm .foot { display: none; }
   // ---------- cache ----------
   const CACHE_KEY = 'tickr-cache-v1';
   function saveCache() {
+    if (!$('lock').hidden) return; // 잠겨 있을 때는 시세를 저장하지 않아요
     const o = { t: Date.now(), up: upPick, q: {} };
     inst.forEach(q => { if (q.last != null && q.sec !== 'KIMP') o.q[q.id] = [q.last, q.prev, q.hi, q.lo, q.val, q.time]; });
     store.set(CACHE_KEY, JSON.stringify(o));
@@ -1342,6 +1439,7 @@ body.hm .foot { display: none; }
 
   // ---------- start ----------
   if (krColors) applyColors();
+  if (krUrl && store.get('tickr-protected') === '1' && !krToken) showLock('login'); // 저장된 시세가 먼저 보이지 않게 바로 가려요
   startFinnhub();
   startKR();
   if (!fhKey && krUrl) select('KR-005930');

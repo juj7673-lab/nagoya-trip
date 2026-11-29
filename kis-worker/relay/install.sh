@@ -51,39 +51,66 @@ fi
 HOST="${IP//./-}.sslip.io"   # 168.110.61.138 → 168-110-61-138.sslip.io (IP를 가리키는 무료 주소)
 
 echo "[4/5] 중계 설정 쓰기..."
-write_config() { # $1 = 추가로 지울 헤더 줄 (없어도 됨)
-  cat > /etc/caddy/Caddyfile <<EOF
-# TICKR 토스 중계. install.sh가 만든 파일이에요.
-$HOST {
-	@relay header X-Relay-Key "$KEY"
-	handle @relay {
-		reverse_proxy https://openapi.tossinvest.com {
-			header_up Host {upstream_hostport}
-			header_up -X-Relay-Key
-			header_up -X-Forwarded-For
-			header_up -X-Forwarded-Proto
-			header_up -X-Forwarded-Host
-			header_up -Cdn-Loop
-$1
-		}
-	}
-	handle {
-		respond "forbidden" 403
-	}
+# $1 = 추가로 지울 헤더 줄, $2 = 실시간(웹소켓) 경로를 넣을지 (yes/no)
+write_config() {
+  local extra="$1" ws="$2" target="$3"
+  {
+    echo "# TICKR 토스 중계. install.sh가 만든 파일이에요."
+    echo "$HOST {"
+    echo "	@relay header X-Relay-Key \"$KEY\""
+    echo "	handle @relay {"
+    if [ "$ws" = "yes" ]; then
+      # 실시간 시세(웹소켓)는 토스의 다른 주소로 보내요
+      echo "		handle /ws/* {"
+      echo "			reverse_proxy https://openapi-ws.tossinvest.com {"
+      echo "				header_up Host {upstream_hostport}"
+      echo "				header_up -X-Relay-Key"
+      echo "				header_up -X-Forwarded-For"
+      echo "				header_up -X-Forwarded-Proto"
+      echo "				header_up -X-Forwarded-Host"
+      echo "				header_up -Cdn-Loop"
+      [ -n "$extra" ] && echo "				$extra"
+      echo "			}"
+      echo "		}"
+    fi
+    echo "		handle {"
+    echo "			reverse_proxy https://openapi.tossinvest.com {"
+    echo "				header_up Host {upstream_hostport}"
+    echo "				header_up -X-Relay-Key"
+    echo "				header_up -X-Forwarded-For"
+    echo "				header_up -X-Forwarded-Proto"
+    echo "				header_up -X-Forwarded-Host"
+    echo "				header_up -Cdn-Loop"
+    [ -n "$extra" ] && echo "				$extra"
+    echo "			}"
+    echo "		}"
+    echo "	}"
+    echo "	handle {"
+    echo "		respond \"forbidden\" 403"
+    echo "	}"
+    echo "}"
+  } > "$target"
 }
-EOF
-  chown root:caddy /etc/caddy/Caddyfile 2>/dev/null || true
-  chmod 640 /etc/caddy/Caddyfile
-}
-write_config "			header_up -Cf-*"
-if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
-  write_config ""
-  if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/tmp/tickr-caddy-validate.log 2>&1; then
-    echo "중계 설정에 오류가 있어요. 아래 내용을 Claude에게 보여 주세요:"
-    tail -5 /tmp/tickr-caddy-validate.log
-    exit 1
+# 새 설정을 임시 파일에 쓰고, 검사를 통과한 것만 실제 설정으로 바꿔요 (실패해도 기존 설정은 그대로)
+NEW=/etc/caddy/Caddyfile.new
+WS_OK=no
+CHOSEN=""
+for try in "header_up -Cf-*|yes" "|yes" "header_up -Cf-*|no" "|no"; do
+  write_config "${try%%|*}" "${try##*|}" "$NEW"
+  if caddy validate --config "$NEW" --adapter caddyfile >/tmp/tickr-caddy-validate.log 2>&1; then
+    CHOSEN="$try"; WS_OK="${try##*|}"; break
   fi
+done
+if [ -z "$CHOSEN" ]; then
+  echo "중계 설정에 오류가 있어요. 기존 설정은 그대로 뒀어요. 아래 내용을 Claude에게 보여 주세요:"
+  tail -5 /tmp/tickr-caddy-validate.log
+  rm -f "$NEW"
+  exit 1
 fi
+[ -f /etc/caddy/Caddyfile ] && cp -f /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak
+mv -f "$NEW" /etc/caddy/Caddyfile
+chown root:caddy /etc/caddy/Caddyfile 2>/dev/null || true
+chmod 640 /etc/caddy/Caddyfile
 systemctl enable caddy >/dev/null 2>&1 || true
 systemctl restart caddy
 
@@ -116,6 +143,7 @@ echo " 중계 키      : $KEY"
 echo
 echo " 토스 서버 응답: HTTP $CODE $BODY"
 echo " 키 없이 접속  : HTTP $NOKEY (403이면 정상)"
+if [ "$WS_OK" = "yes" ]; then echo " 실시간 경로   : 준비됨"; else echo " 실시간 경로   : 설정하지 못했어요 (Claude에게 알려 주세요)"; fi
 echo
 case "$BODY" in
   *ip-not-allowed*|*"IP address not allowed"*|*access_denied*)
