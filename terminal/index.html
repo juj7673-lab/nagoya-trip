@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>TICKR 시세 터미널</title>
+<link rel="preconnect" href="https://tickr-kis.juj7673.workers.dev" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+KR:wght@400;600&display=swap" media="print" onload="this.media='all'">
 <style>
@@ -889,7 +890,7 @@ body.hm .foot { display: none; }
     relayReady = true;
     rtWanted = !!(h.toss && h.auth && krToken); // 토스 실시간은 잠금이 켜져 있고 로그인했을 때만
     rtStart();
-    await loadSnapshot(); // 서버가 기억해 둔 전체 시세로 화면을 먼저 채워요 (요청 한 번)
+    await loadSnapshotOnce(); // 서버가 기억해 둔 전체 시세로 화면을 먼저 채워요 (요청 한 번)
     if (gen !== krGen) return;
     startUsRelay(h);
     krRun(gen);
@@ -908,8 +909,12 @@ body.hm .foot { display: none; }
       }
       for (const it of sn.idx || []) { const q = inst.get('KR-I' + it.code); if (q) applyKr(q, it); }
       if (view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
+      flush(); // 다음 갱신 주기를 기다리지 않고 바로 그려요
     } catch (_) {}
   }
+  // 페이지가 열리자마자(잠금 확인과 동시에) 한 번만 불러와요. 로그인 정보가 바뀌면 다시 불러요
+  let snapP = null;
+  const loadSnapshotOnce = () => snapP || (snapP = loadSnapshot());
   async function loadKrChart(q, path) {
     try {
       const d = await krFetch(path || '/chart?code=' + q.kcode);
@@ -992,7 +997,7 @@ body.hm .foot { display: none; }
   // ---------- 잠금 화면 (비밀번호) ----------
   // 시세는 중계 서버가 로그인 토큰을 확인한 뒤에만 내려 줘요. 이 화면은 그 토큰을 받는 창구예요.
   let krToken = store.get('tickr-token') || '', lockMode = '', relayReady = false; // relayReady: 중계 서버에 요청해도 되는 상태
-  function setToken(t) { krToken = t || ''; store.set('tickr-token', krToken || null); }
+  function setToken(t) { krToken = t || ''; store.set('tickr-token', krToken || null); snapP = null; }
   function hideLock() { $('lock').hidden = true; lockMode = ''; }
   function showLock(mode) {
     lockMode = mode;
@@ -1411,7 +1416,8 @@ body.hm .foot { display: none; }
   setInterval(() => { if (view === 'heatmap' && !tipFor && (hmMode === 'crypto' || capReal)) layoutHeat(); }, 60000);
 
   // ---------- render loop ----------
-  setInterval(() => {
+  let firstPaintAt = 0;
+  function flush() {
     calcKimp();
     if (!dirty.size) return;
     let detail = false;
@@ -1424,7 +1430,15 @@ body.hm .foot { display: none; }
     dirty.clear();
     if (detail && view === 'board') paintDetail();
     if (view === 'heatmap') { if (!tiles.size) layoutHeat(); else paintHeat(); }
-  }, 250);
+    // 미국·한국 시세판이 처음 다 채워진 시점을 재서 보여 줘요 (페이지를 열기 시작한 때부터)
+    if (!firstPaintAt && $('lock').hidden && US_BOARD.every(b => inst.get('US-' + b[0]).last != null) && KR_BOARD.every(c => inst.get('KR-' + c).last != null)) {
+      firstPaintAt = performance.now();
+      const sp = document.createElement('span');
+      sp.textContent = ' · 첫 화면 표시 ' + (firstPaintAt / 1000).toFixed(1) + '초';
+      $('msg').appendChild(sp);
+    }
+  }
+  setInterval(flush, 250);
 
   // ---------- settings ----------
   function openSettings(focusKey, field) {
@@ -1570,6 +1584,8 @@ body.hm .foot { display: none; }
     select('US-SPY');
   }
   loadCache();
+  flush(); // 이 기기에 저장해 둔 마지막 시세를 바로 그려요
+  if (krUrl && krToken) loadSnapshotOnce(); // 잠금 확인을 기다리지 않고 서버 스냅샷을 동시에 요청해요
   openUpbitWS(); // with cached codes this goes live before the market list arrives
   initUpbit();
   initBinance();
