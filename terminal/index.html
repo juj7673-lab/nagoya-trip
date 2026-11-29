@@ -889,10 +889,26 @@ body.hm .foot { display: none; }
     relayReady = true;
     rtWanted = !!(h.toss && h.auth && krToken); // 토스 실시간은 잠금이 켜져 있고 로그인했을 때만
     rtStart();
+    await loadSnapshot(); // 서버가 기억해 둔 전체 시세로 화면을 먼저 채워요 (요청 한 번)
+    if (gen !== krGen) return;
     startUsRelay(h);
     krRun(gen);
     const cur = inst.get(selected);
     if (cur && cur.kcode && !cur.full) select(selected); // 잠금이 풀린 뒤에 차트를 불러와요
+  }
+  async function loadSnapshot() {
+    try {
+      const sn = await krFetch('/snapshot');
+      applyUs({ items: sn.us || [] });
+      for (const it of sn.kr || []) {
+        const q = inst.get('KR-' + it.code);
+        if (!q) continue;
+        applyKr(q, it);
+        if (it.cap) { q.cap = it.cap / 1e4; capReal = true; } // 억원 → 조원
+      }
+      for (const it of sn.idx || []) { const q = inst.get('KR-I' + it.code); if (q) applyKr(q, it); }
+      if (view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
+    } catch (_) {}
   }
   async function loadKrChart(q, path) {
     try {
