@@ -1544,10 +1544,11 @@ body.hm .foot { display: none; }
   // ---------- start ----------
   if (krColors) applyColors();
   if (krUrl && store.get('tickr-protected') === '1' && !krToken) showLock('login'); // 저장된 시세가 먼저 보이지 않게 바로 가려요
+  // 중계 서버 주소가 있으면 미국 주식도 거기서 받으므로, 응답을 기다리지 않고 처음부터 미국 → 한국 → 코인 순서로 보여 줘요
+  if (krUrl) usRelay = true;
   startFinnhub();
   startKR();
-  if (!fhKey && krUrl) select('KR-005930');
-  if (fhKey) {
+  if (krUrl || fhKey) {
     hmMode = 'us';
     document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us')));
     select('US-SPY');
