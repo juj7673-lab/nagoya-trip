@@ -279,7 +279,7 @@ body.hm .foot { display: none; }
   </form>
 </div>
 
-<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 한국·미국 주식 한국투자증권(중계 서버 경유, 몇 초 간격). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
+<p class="foot">데이터: 업비트·바이낸스 공개 API(실시간), 환율 open.er-api.com(하루 1회 갱신), 한국·미국 주식 한국투자증권(몇 초 간격) + 토스증권 실시간 체결(주요 100종목). 지연이나 누락이 있을 수 있으니 투자 판단의 근거로 쓰지 마세요.</p>
 
 <script>
 (() => {
@@ -338,6 +338,7 @@ body.hm .foot { display: none; }
     fx: { label: 'FX', state: 'connecting', note: '' },
     finnhub: { label: 'FINNHUB', state: 'off', note: '키 없음' },
     kis: { label: 'KIS', state: 'off', note: '서버 주소 없음' },
+    toss: { label: 'TOSS', state: 'off', note: '실시간 꺼짐' },
   };
   const STATE_KO = { live: '실시간 연결됨', poll: '주기적 조회 중', daily: '하루 1회 갱신', connecting: '연결 중', err: '연결 실패', off: '꺼짐' };
   function renderSrc() {
@@ -823,7 +824,7 @@ body.hm .foot { display: none; }
       const d = await r.json().catch(() => ({}));
       if (r.status === 401) { // 로그인이 풀렸거나 비밀번호가 바뀌었어요
         // 그 사이에 새로 로그인했다면(토큰이 바뀌었다면) 예전 요청의 거절은 무시해요
-        if (used === krToken) { setToken(''); store.set(CACHE_KEY, null); relayReady = false; krGen++; relayGen++; showLock('login'); }
+        if (used === krToken) { setToken(''); store.set(CACHE_KEY, null); relayReady = false; rtWanted = false; rtStop(); krGen++; relayGen++; showLock('login'); }
         throw new Error('로그인이 필요해요');
       }
       if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
@@ -833,8 +834,9 @@ body.hm .foot { display: none; }
   function applyKr(q, it) {
     if (it.price == null) return;
     hit('kis');
-    if (q.last === it.price && q.prev === it.prev && q.val === it.value) return; // 변화가 없으면 그대로 둬요
-    upd(q, { last: it.price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
+    const price = rtLive(q) ? q.last : it.price; // 실시간 체결을 받는 중이면 현재가는 그쪽을 믿어요
+    if (q.last === price && q.prev === it.prev && q.val === it.value) return; // 변화가 없으면 그대로 둬요
+    upd(q, { last: price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
   }
   async function krRun(gen) {
     const codes = HEAT_KR.flatMap(([, l]) => l.map(x => x[0]));
@@ -881,10 +883,12 @@ body.hm .foot { display: none; }
       return;
     }
     store.set('tickr-protected', h.auth ? '1' : null);
-    if (h.auth === false && h.kv) { relayGen++; relayReady = false; showLock('create'); return; }
-    if (h.auth && !krToken) { relayGen++; relayReady = false; showLock('login'); return; }
+    if (h.auth === false && h.kv) { relayGen++; relayReady = false; rtWanted = false; rtStop(); showLock('create'); return; }
+    if (h.auth && !krToken) { relayGen++; relayReady = false; rtWanted = false; rtStop(); showLock('login'); return; }
     hideLock();
     relayReady = true;
+    rtWanted = !!(h.toss && h.auth && krToken); // 토스 실시간은 잠금이 켜져 있고 로그인했을 때만
+    rtStart();
     startUsRelay(h);
     krRun(gen);
     const cur = inst.get(selected);
@@ -929,8 +933,9 @@ body.hm .foot { display: none; }
       if (!q || it.price == null) continue;
       hit('kis');
       if (it.cap) { q.cap = it.cap / 1e9; capReal = true; } // 달러 → 십억 달러
-      if (q.last === it.price && q.prev === it.prev && q.hi === it.high) continue; // 변화가 없으면 그대로 둬요
-      upd(q, { last: it.price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
+      const price = rtLive(q) ? q.last : it.price; // 실시간 체결을 받는 중이면 현재가는 그쪽을 믿어요
+      if (q.last === price && q.prev === it.prev && q.hi === it.high) continue; // 변화가 없으면 그대로 둬요
+      upd(q, { last: price, prev: it.prev, hi: it.high, lo: it.low, val: it.value });
     }
   }
   async function usRelayLoop(gen) {
@@ -1016,6 +1021,102 @@ body.hm .foot { display: none; }
     location.reload(); // 화면에 남아 있던 시세를 지우고 잠금 화면만 남겨요
   });
 
+  // ---------- 토스 실시간 체결 (웹소켓) ----------
+  // 체결될 때마다 현재가가 바로 와요. 한 연결에 100종목까지라서 지금 보는 화면 위주로 구독하고,
+  // 나머지 종목과 전일 종가·고가·저가·거래대금은 한국투자증권 조회 값을 그대로 써요.
+  let rtWS = null, rtWanted = false, rtRetry = 0, rtPing = null, rtSent = '', rtTimer = null, rtReconnect = null, rtHideTimer = null, rtSeq = 0;
+  const rtRejected = new Set();
+  const rtLive = q => q.rtAt && Date.now() - q.rtAt < 20000;
+  function rtCodes() {
+    const us = [], kr = [], seen = new Set();
+    const add = q => {
+      if (!q || seen.has(q.id) || seen.size >= 100) return;
+      if (q.sec === 'US') { if (rtRejected.has('trade:us:' + q.code)) return; seen.add(q.id); us.push(q.code); }
+      else if (q.kcode) { if (rtRejected.has('trade:kr:' + q.kcode)) return; seen.add(q.id); kr.push(q.kcode); }
+    };
+    US_BOARD.forEach(b => add(inst.get('US-' + b[0])));
+    KR_BOARD.forEach(c => add(inst.get('KR-' + c)));
+    add(inst.get(selected));
+    const byCap = (a, b) => (b.cap || 0) - (a.cap || 0);
+    const usTop = Object.keys(usCaps).map(c => inst.get('US-' + c)).sort(byCap);
+    const krTop = HEAT_KR.flatMap(([, l]) => l.map(x => inst.get('KR-' + x[0]))).sort(byCap);
+    // 한국 히트맵을 보고 있으면 한국 종목 먼저, 아니면 미국 큰 종목 → 한국 → 나머지 미국 순서로 채워요
+    const order = view === 'heatmap' && hmMode === 'kr' ? [...krTop, ...usTop] : [...usTop.slice(0, 45), ...krTop, ...usTop.slice(45)];
+    order.forEach(add);
+    return { us, kr };
+  }
+  function rtDeclare() {
+    if (!rtWS || rtWS.readyState !== 1) return;
+    const { us, kr } = rtCodes();
+    const subs = [];
+    if (us.length) subs.push({ type: 'trade:us', codes: us });
+    if (kr.length) subs.push({ type: 'trade:kr', codes: kr });
+    const body = JSON.stringify(subs);
+    if (body === rtSent) return; // 구독이 그대로면 다시 보내지 않아요
+    rtSent = body;
+    rtWS.send(JSON.stringify([{ id: 'r' + (++rtSeq) }, ...subs]));
+  }
+  function rtDeclareSoon() { clearTimeout(rtTimer); rtTimer = setTimeout(rtDeclare, 600); }
+  function rtStop(note) {
+    clearTimeout(rtReconnect); clearInterval(rtPing); rtPing = null;
+    const ws = rtWS; rtWS = null; rtSent = '';
+    if (ws) { ws.onclose = null; try { ws.close(); } catch (_) {} }
+    setSrc('toss', 'off', note || '실시간 꺼짐');
+  }
+  function rtStart() {
+    if (!rtWanted || !krUrl || !krToken) { rtStop(); return; }
+    if (document.hidden || (rtWS && rtWS.readyState <= 1)) return;
+    clearTimeout(rtReconnect);
+    setSrc('toss', 'connecting');
+    let ws, opened = false;
+    try { ws = new WebSocket(krUrl.replace(/^http/, 'ws') + '/ws?t=' + encodeURIComponent(krToken)); } catch (_) { return; }
+    rtWS = ws;
+    ws.onopen = () => {
+      opened = true; rtRetry = 0; rtSent = '';
+      setSrc('toss', 'live', '실시간 체결');
+      rtDeclare();
+      clearInterval(rtPing);
+      rtPing = setInterval(() => { try { if (ws.readyState === 1) ws.send('PING'); } catch (_) {} }, 60000);
+    };
+    ws.onmessage = e => {
+      let m;
+      try { m = JSON.parse(e.data); } catch (_) { return; }
+      if (m.type === 'message' && m.topic && m.data) {
+        const [kind, market, ...rest] = m.topic.split(':');
+        if (kind !== 'trade') return;
+        const q = inst.get((market === 'us' ? 'US-' : 'KR-') + rest.join(':'));
+        const price = Number(m.data.price);
+        if (!q || !price) return;
+        hit('toss');
+        q.rtAt = Date.now();
+        if (q.last !== price) upd(q, { last: price }, Date.parse(m.data.timestamp) || Date.now());
+      } else if (m.type === 'subscriptions') {
+        let changed = false;
+        for (const r of m.rejected || []) { if (r && r.target && !rtRejected.has(r.target)) { rtRejected.add(r.target); changed = true; } }
+        if (changed) rtDeclareSoon(); // 거절된 종목 자리에 다른 종목을 채워요
+      } else if (m.type === 'error' && m.error) {
+        SRC.toss.note = '토스: ' + (m.error.code || '') + ' ' + (m.error.message || '');
+        if (m.error.code === 'rate-limit-exceeded') { rtSent = ''; setTimeout(rtDeclare, 1500); }
+      }
+    };
+    ws.onclose = () => {
+      if (rtWS !== ws) return;
+      rtWS = null; clearInterval(rtPing); rtPing = null;
+      if (!rtWanted) { setSrc('toss', 'off'); return; }
+      // 다른 기기에서 열어 연결이 밀려났거나(동시 2개까지), 서버가 재시작했을 수 있어요. 간격을 늘려 가며 다시 연결해요
+      const wait = opened ? Math.min(60000, 3000 * 2 ** rtRetry++) : Math.min(120000, 10000 * 2 ** rtRetry++);
+      setSrc('toss', 'poll', '실시간 재연결 대기 · 그동안 한국투자증권 시세 사용');
+      rtReconnect = setTimeout(rtStart, wait);
+    };
+    ws.onerror = () => {};
+  }
+  // 안 보는 탭은 1분 뒤 연결을 끊어서, 토스의 동시 연결 2개 제한을 아껴 써요
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(rtHideTimer);
+    if (document.hidden) rtHideTimer = setTimeout(() => { if (document.hidden) rtStop('탭이 가려져 있어 쉬는 중'); }, 60000);
+    else if (rtWanted && relayReady) rtStart();
+  });
+
   // ---------- detail ----------
   let selected = null;
   const canvas = $('chart'), ctx = canvas.getContext('2d');
@@ -1023,6 +1124,7 @@ body.hm .foot { display: none; }
     const prev = inst.get(selected);
     if (prev && prev.row) prev.row.tr.classList.remove('on');
     selected = id;
+    rtDeclareSoon();
     const q = inst.get(id);
     if (!q) return;
     if (q.row) { q.row.tr.classList.add('on'); if (scroll) q.row.tr.scrollIntoView({ block: 'nearest' }); }
@@ -1266,6 +1368,7 @@ body.hm .foot { display: none; }
   }
   function setHm(mode) {
     hmMode = mode;
+    rtDeclareSoon();
     document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === mode)));
     layoutHeat();
   }
@@ -1275,6 +1378,7 @@ body.hm .foot { display: none; }
   let view = 'board';
   function setView(v) {
     view = v === 'heatmap' ? 'heatmap' : 'board';
+    rtDeclareSoon();
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
     $('main').hidden = view !== 'board'; $('heatWrap').hidden = view !== 'heatmap';
     document.body.classList.toggle('hm', view === 'heatmap');
