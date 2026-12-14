@@ -150,6 +150,7 @@ body.hm .foot { display: none; }
   font-family: var(--sans);
 }
 .tile b { font-weight: 600; font-family: var(--mono); }
+.tile b, .tile span { white-space: nowrap; }
 .tile.hit { outline: 2px solid var(--amber); outline-offset: -2px; z-index: 2; }
 .heatmsg { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--dim); font-family: var(--sans); text-align: center; padding: 16px; background: var(--bg); }
 .tip {
@@ -1244,18 +1245,20 @@ body.hm .foot { display: none; }
   function paintScale() {
     const r = hmRange();
     $('scale').innerHTML = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].map(f => { const v = +(f * r).toFixed(1); return `<span style="background:${heatColor(v, r)}">${v > 0 ? '+' : ''}${v}%</span>`; }).join('');
-    $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금 · 색 = 등락률'
-      : `${hmMode === 'kr' ? '한국' : '미국'} 대형주 · 크기 = ${capReal ? '시가총액' : '대략적인 시가총액'} · 색 = 전일 대비 등락률`;
+    $('hDesc').textContent = hmMode === 'crypto' ? '업비트 원화마켓 상위 60 · 크기 = 24시간 거래대금(차이를 줄임) · 색 = 등락률'
+      : `${hmMode === 'kr' ? '한국' : '미국'} 대형주 · 크기 = ${capReal ? '시가총액' : '대략적인 시가총액'}(작은 종목도 보이게 차이를 줄임) · 색 = 전일 대비 등락률`;
   }
+  // 칸 크기: 시가총액 그대로 쓰면 작은 종목은 글씨가 안 들어가요. 차이를 완만하게 줄여서(0.6제곱) 모든 칸에 이름이 보이게 해요
+  const tileSize = cap => Math.pow(Math.max(cap || 0, 0.01), 0.6);
   function heatGroups() {
     if (hmMode === 'kr') {
-      return HEAT_KR.map(([sector, list]) => ({ name: sector, inds: [{ name: '', items: list.map(([c]) => { const q = inst.get('KR-' + c); return { v: q.cap, q }; }) }] }));
+      return HEAT_KR.map(([sector, list]) => ({ name: sector, inds: [{ name: '', items: list.map(([c]) => { const q = inst.get('KR-' + c); return { v: tileSize(q.cap), q }; }) }] }));
     }
     if (hmMode === 'crypto') {
-      const items = upbitCodes.map(m => inst.get('UP-' + m)).filter(q => q && q.val).map(q => ({ v: q.val, q }));
+      const items = upbitCodes.map(m => inst.get('UP-' + m)).filter(q => q && q.val).map(q => ({ v: tileSize(q.val), q }));
       return items.length ? [{ name: 'UPBIT KRW', inds: [{ name: '', items }] }] : [];
     }
-    return HEAT_US.map(([name, , inds]) => ({ name, inds: inds.map(([ind, list]) => ({ name: ind, items: list.map(([t, cap]) => ({ v: cap, q: inst.get('US-' + t) })) })) }));
+    return HEAT_US.map(([name, , inds]) => ({ name, inds: inds.map(([ind, list]) => ({ name: ind, items: list.map(([t, cap]) => { const q = inst.get('US-' + t); return { v: tileSize(q.cap || cap), q }; }) })) }));
   }
   function worst(row, s) {
     let sum = 0, mx = 0, mn = Infinity;
@@ -1316,14 +1319,21 @@ body.hm .foot { display: none; }
           const q = tr.it.q, t = document.createElement('div');
           t.className = 'tile'; t.dataset.id = q.id; place(t, tr.x, tr.y, tr.w - 1, tr.h - 1);
           const label = q.tile || q.code, wf = /[^\x00-\x7f]/.test(label) ? 1.0 : 0.62;
-          // shrink long names to fit the tile width instead of hiding them
-          const fs = Math.min(38, Math.sqrt(tr.w * tr.h) / 5, (tr.w - 6) / (label.length * wf));
-          const showT = fs >= 8 && tr.h >= fs + 2;
-          const showP = showT && tr.h >= fs * 2.1 && tr.w >= fs * 3.2;
+          // 모든 칸에 이름과 등락률을 넣어요. 칸이 작으면 글씨를 칸에 맞게 줄여요 (최소 5px)
+          const w = tr.w - 1, h = tr.h - 1;
+          const fitW = (w - 3) / (label.length * wf);
+          let fs = Math.min(38, Math.sqrt(w * h) / 4.4, fitW);
+          let two = h >= fs * 1.75;                       // 이름 + 등락률 두 줄이 들어가는지
+          if (!two) { const f2 = Math.min(fs, (h - 1) / 1.75); if (f2 >= 5.5) { fs = f2; two = true; } else fs = Math.min(fs, h - 1); }
           let pctEl = null;
-          if (showT) {
+          if (fs >= 4.5 && w >= 8) {
+            fs = Math.max(5, fs);
             const b = document.createElement('b'); b.style.fontSize = fs.toFixed(1) + 'px'; b.textContent = label; t.appendChild(b);
-            if (showP) { pctEl = document.createElement('span'); pctEl.style.fontSize = Math.max(8, fs * 0.5).toFixed(1) + 'px'; t.appendChild(pctEl); }
+            if (two) {
+              const pf = Math.max(5, Math.min(fs * 0.55, (w - 2) / 3.6)); // "+12.3%" 가 들어가는 크기
+              pctEl = document.createElement('span'); pctEl.style.fontSize = pf.toFixed(1) + 'px'; t.appendChild(pctEl);
+              pctEl.dataset.short = pf < 9 ? '1' : '';
+            }
           }
           heat.appendChild(t);
           tiles.set(q.id, { el: t, pct: pctEl, q });
@@ -1334,7 +1344,7 @@ body.hm .foot { display: none; }
   }
   function paintTile(r) {
     r.el.style.backgroundColor = heatColor(r.q.pct, hmRange());
-    if (r.pct) r.pct.textContent = fmtPct(r.q.pct);
+    if (r.pct) r.pct.textContent = r.pct.dataset.short && r.q.pct != null && isFinite(r.q.pct) ? sgn(r.q.pct) + r.q.pct.toFixed(1) + '%' : fmtPct(r.q.pct);
   }
   function paintHeat() {
     let adv = 0, dec2 = 0, sw = 0, sv = 0;
