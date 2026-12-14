@@ -70,6 +70,7 @@ a { color: var(--amber); }
 .key small { color: var(--dim); margin-left: 6px; font-family: var(--sans); letter-spacing: 0; }
 .key[aria-pressed="true"] { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
 .key[aria-pressed="true"] small { color: var(--amber-ink); }
+.key:disabled { opacity: .35; cursor: default; }
 
 /* command line */
 .cmd { display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); padding: 4px 8px; }
@@ -126,6 +127,18 @@ td.t { color: var(--dim); }
 .d-px { font-size: 30px; font-weight: 500; color: #fff; line-height: 1.1; }
 .d-chg { font-size: 14px; }
 .chart { width: 100%; height: 170px; display: block; }
+.detail.candles .chart { height: 240px; }
+.cbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.cbar .key { padding: 2px 9px; font-family: var(--sans); letter-spacing: 0; font-size: 12px; }
+.cbar .sp { flex: 1; }
+.cinfo { font-size: 11px; color: var(--dim); min-height: 2.9em; line-height: 1.45; }
+.cinfo b { font-weight: 500; color: var(--fg); }
+.cinfo i { font-style: normal; display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 3px; }
+/* 차트 크게 보기: 시세판을 숨기고 차트가 전체 폭을 써요 */
+.main.big { grid-template-columns: minmax(0, 1fr); }
+.main.big .board { display: none; }
+.main.big .detail.candles .chart, .main.big .chart { height: min(50vh, 520px); }
+.detail { overflow: auto; min-height: 0; }
 .stats { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 3px 10px; font-size: 12px; margin: 0; }
 .stats dt { color: var(--dim); font-family: var(--sans); }
 .stats dd { margin: 0; text-align: right; }
@@ -243,7 +256,16 @@ body.hm .foot { display: none; }
   <aside class="detail">
     <div class="d-head"><span class="d-code" id="dCode">—</span><span class="d-name" id="dName"></span></div>
     <div><div class="d-px" id="dPx">—</div><div class="d-chg" id="dChg"></div></div>
+    <div class="cbar" id="cbar" role="group" aria-label="차트 기간">
+      <button class="key" type="button" data-cp="1m" aria-pressed="true">1분</button>
+      <button class="key" type="button" data-cp="D" aria-pressed="false">일</button>
+      <button class="key" type="button" data-cp="W" aria-pressed="false">주</button>
+      <button class="key" type="button" data-cp="M" aria-pressed="false">월</button>
+      <span class="sp"></span>
+      <button class="key" type="button" id="cBig" aria-pressed="false">크게</button>
+    </div>
     <canvas class="chart" id="chart"></canvas>
+    <div class="cinfo" id="cinfo"></div>
     <dl class="stats" id="stats"></dl>
     <p class="note" id="dNote"></p>
   </aside>
@@ -1180,9 +1202,125 @@ body.hm .foot { display: none; }
       S.innerHTML = stat('기준가', px(q, q.prev)) + stat('수신', hms(q.time))
         + stat('고가', px(q, q.hi)) + stat('저가', px(q, q.lo))
         + stat('거래대금', fmtVal(q.val, q.cur)) + stat('출처', q.src || '—');
-      $('dNote').textContent = (q.basis ? '등락: ' + q.basis + '. ' : '') + '차트는 1분 단위 종가예요.';
+      $('dNote').textContent = (q.basis ? '등락: ' + q.basis + '. ' : '') + (chartP === '1m' ? '차트는 1분 단위 종가예요.' : '이동평균선은 종가 기준 20 · 60 · 200개 봉의 평균이에요.');
     }
+    document.querySelector('.detail').classList.toggle('candles', chartP !== '1m' && !!candleKind(q));
     drawChart(q);
+  }
+  // ---------- 기간 차트: 일봉 · 주봉 · 월봉 + 이동평균선 ----------
+  let chartP = store.get('tickr-chart') || '1m', hoverX = null;
+  const MAS = [[20, '#f5c542'], [60, '#c77dff'], [200, '#e6edf0']]; // 20 · 60 · 200 이동평균선 색
+  const P_KO = { D: '일', W: '주', M: '월' };
+  const candleKind = q => (q.market ? 'upbit' : q.sym ? 'binance' : q.kcode ? 'kr' : q.id.startsWith('KR-I') ? 'kridx' : q.sec === 'US' ? 'us' : null);
+  const fmtD = d => d.slice(0, 4) + '.' + d.slice(4, 6) + (d.length > 6 ? '.' + d.slice(6, 8) : '');
+  async function loadCandles(q, p) {
+    q.cd = q.cd || {};
+    const cur = q.cd[p];
+    if (cur && (cur.loading || Date.now() - cur.at < 5 * 60 * 1000)) return;
+    q.cd[p] = { at: Date.now(), rows: cur ? cur.rows : null, loading: true, err: '' };
+    const kind = candleKind(q);
+    let rows = null, err = '';
+    try {
+      if (kind === 'kr') rows = (await krFetch(`/candles?code=${q.kcode}&p=${p}`)).rows;
+      else if (kind === 'kridx') rows = (await krFetch(`/candles?code=${q.id.slice(4)}&p=${p}&idx=1`)).rows;
+      else if (kind === 'us') rows = (await krFetch(`/uscandles?symbol=${encodeURIComponent(q.code)}&p=${p}`)).rows;
+      else if (kind === 'upbit') {
+        const unit = { D: 'days', W: 'weeks', M: 'months' }[p];
+        let list = await getJSON(`${UP}/candles/${unit}?market=${q.market}&count=200`);
+        if (p === 'D' && list.length === 200) { // 200일선을 그리려면 200개로는 모자라서 한 번 더 받아요
+          try { list = list.concat(await getJSON(`${UP}/candles/${unit}?market=${q.market}&count=200&to=${encodeURIComponent(list[list.length - 1].candle_date_time_utc + 'Z')}`)); } catch (_) {}
+        }
+        const seen = new Set();
+        rows = list.map(k => ({ d: k.candle_date_time_kst.slice(0, 10).replace(/-/g, ''), o: k.opening_price, h: k.high_price, l: k.low_price, c: k.trade_price, v: k.candle_acc_trade_volume }))
+          .filter(r => !seen.has(r.d) && seen.add(r.d)).sort((a, b) => (a.d < b.d ? -1 : 1));
+      } else if (kind === 'binance') {
+        const k = await raceJSON(`/api/v3/klines?symbol=${q.sym}&interval=${{ D: '1d', W: '1w', M: '1M' }[p]}&limit=500`);
+        rows = k.map(r => ({ d: new Date(r[0]).toISOString().slice(0, 10).replace(/-/g, ''), o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }));
+      }
+    } catch (e) { err = e.message || '불러오지 못했어요'; }
+    q.cd[p] = { at: err ? Date.now() - 4.5 * 60 * 1000 : Date.now(), rows: rows && rows.length ? rows : (cur ? cur.rows : null), loading: false, err };
+    if (q.id === selected && chartP === p) drawChart(q);
+  }
+  function setChartP(p) {
+    chartP = p; hoverX = null;
+    store.set('tickr-chart', p);
+    document.querySelectorAll('[data-cp]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cp === p)));
+    paintDetail();
+  }
+  document.querySelectorAll('[data-cp]').forEach(b => b.addEventListener('click', () => setChartP(b.dataset.cp)));
+  document.querySelectorAll('[data-cp]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cp === chartP)));
+  $('cBig').addEventListener('click', () => {
+    const on = !$('main').classList.contains('big');
+    $('main').classList.toggle('big', on);
+    $('cBig').setAttribute('aria-pressed', String(on));
+    $('cBig').textContent = on ? '작게' : '크게';
+    paintDetail();
+  });
+  canvas.addEventListener('pointermove', e => { hoverX = e.offsetX; if (chartP !== '1m') drawChart(inst.get(selected)); });
+  canvas.addEventListener('pointerleave', () => { hoverX = null; if (chartP !== '1m') drawChart(inst.get(selected)); });
+  function drawCandles(q, w, h, v) {
+    const info = $('cinfo'), p = chartP;
+    if (!relayReady && (candleKind(q) === 'kr' || candleKind(q) === 'kridx' || candleKind(q) === 'us')) { info.textContent = '로그인하면 불러와요.'; return; }
+    loadCandles(q, p);
+    const cd = q.cd && q.cd[p];
+    ctx.font = '11px ' + v('--sans'); ctx.textBaseline = 'middle'; ctx.fillStyle = v('--dim');
+    if (!cd || !cd.rows) { ctx.fillText(cd && cd.err ? '차트를 불러오지 못했어요: ' + cd.err : P_KO[p] + '봉을 불러오는 중이에요', 8, h / 2); info.textContent = ''; return; }
+    const rows = cd.rows.map(r => ({ ...r }));
+    // 마지막 봉은 지금 가격으로 이어 그려요
+    const lastR = rows[rows.length - 1];
+    if (q.last != null && lastR) { lastR.c = q.last; lastR.h = Math.max(lastR.h, q.last); lastR.l = Math.min(lastR.l, q.last); }
+    // 이동평균: 종가 기준, 봉이 모자란 구간은 그리지 않아요
+    const ma = MAS.map(([n]) => { const out = new Array(rows.length).fill(null); let sum = 0; for (let i = 0; i < rows.length; i++) { sum += rows[i].c; if (i >= n) sum -= rows[i - n].c; if (i >= n - 1) out[i] = sum / n; } return out; });
+    const padR = 66, padT = 8, padB = 18;
+    const step = w > 600 ? 7 : 5, plotW = w - padR;
+    const n = Math.max(10, Math.min(rows.length, Math.floor(plotW / step)));
+    const from = rows.length - n;
+    let mn = Infinity, mx = -Infinity;
+    for (let i = from; i < rows.length; i++) { mn = Math.min(mn, rows[i].l); mx = Math.max(mx, rows[i].h); for (const a of ma) if (a[i] != null) { mn = Math.min(mn, a[i]); mx = Math.max(mx, a[i]); } }
+    const m = (mx - mn) * 0.06 || Math.abs(mx) * 0.001 || 1; mn -= m; mx += m;
+    const X = i => (i - from + 0.5) * (plotW / n);
+    const Y = pr => padT + (1 - (pr - mn) / (mx - mn)) * (h - padT - padB);
+    ctx.font = '10px ' + v('--mono');
+    for (let g = 0; g <= 4; g++) {
+      const val = mn + (mx - mn) * g / 4, y = Y(val);
+      ctx.strokeStyle = v('--line'); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(plotW, y); ctx.stroke();
+      ctx.fillStyle = v('--dim'); ctx.fillText(px(q, val), plotW + 6, y);
+    }
+    // 날짜 눈금: 처음 · 가운데 · 끝
+    ctx.fillStyle = v('--dim'); ctx.textBaseline = 'alphabetic';
+    [[from, 'left'], [from + (n >> 1), 'center'], [rows.length - 1, 'right']].forEach(([i, al]) => { ctx.textAlign = al; ctx.fillText(fmtD(p === 'M' ? rows[i].d.slice(0, 6) : rows[i].d), al === 'left' ? 0 : al === 'right' ? plotW : X(i), h - 4); });
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    // 봉
+    const bw = Math.max(1, plotW / n - (step > 5 ? 2 : 1.4));
+    for (let i = from; i < rows.length; i++) {
+      const r = rows[i], col = v(r.c >= r.o ? '--up' : '--down'), x = X(i);
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, Y(r.h)); ctx.lineTo(x, Y(r.l)); ctx.stroke();
+      const y1 = Y(Math.max(r.o, r.c)), y2 = Y(Math.min(r.o, r.c));
+      ctx.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+    }
+    // 이동평균선
+    MAS.forEach(([, col], k) => {
+      ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.beginPath();
+      let started = false;
+      for (let i = from; i < rows.length; i++) { const val = ma[k][i]; if (val == null) continue; if (started) ctx.lineTo(X(i), Y(val)); else { ctx.moveTo(X(i), Y(val)); started = true; } }
+      ctx.stroke();
+    });
+    // 현재가 표시
+    const lc = rows[rows.length - 1], lcol = v(lc.c >= lc.o ? '--up' : '--down'), ly = Y(lc.c);
+    ctx.fillStyle = lcol; ctx.fillRect(plotW + 2, ly - 8, padR - 2, 16);
+    ctx.fillStyle = '#07090b'; ctx.fillText(px(q, lc.c), plotW + 6, ly);
+    // 마우스를 올린 봉 (없으면 마지막 봉)의 값을 아래 줄에 보여 줘요
+    let hi = rows.length - 1;
+    if (hoverX != null && hoverX <= plotW) {
+      hi = Math.max(from, Math.min(rows.length - 1, from + Math.floor(hoverX / (plotW / n))));
+      ctx.strokeStyle = v('--dim'); ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(X(hi), padT); ctx.lineTo(X(hi), h - padB); ctx.stroke(); ctx.setLineDash([]);
+    }
+    const r = rows[hi], prevC = hi > 0 ? rows[hi - 1].c : null, chg = prevC ? (r.c - prevC) / prevC * 100 : null;
+    info.innerHTML = `<b>${fmtD(p === 'M' ? r.d.slice(0, 6) : r.d)}</b> 시 <b>${px(q, r.o)}</b> 고 <b>${px(q, r.h)}</b> 저 <b>${px(q, r.l)}</b> 종 <b class="${cls(chg)}">${px(q, r.c)}${chg == null ? '' : ' (' + fmtPct(chg) + ')'}</b><br>`
+      + MAS.map(([nn, col], k) => `<i style="background:${col}"></i>${nn}${P_KO[p]} <b>${ma[k][hi] == null ? '봉 부족' : px(q, ma[k][hi])}</b>`).join(' &nbsp; ')
+      + (cd.err ? ' · 갱신 실패' : '');
   }
   function drawChart(q) {
     const dpr = window.devicePixelRatio || 1;
@@ -1193,6 +1331,11 @@ body.hm .foot { display: none; }
     ctx.clearRect(0, 0, w, h);
     const css = getComputedStyle(document.documentElement);
     const v = n => css.getPropertyValue(n).trim();
+    // 일 · 주 · 월봉은 봉 차트로 그려요 (환율 · 김치 프리미엄은 자료가 없어서 1분 선 그래프만)
+    const hasCandles = !!candleKind(q);
+    document.querySelectorAll('[data-cp]').forEach(b => { if (b.dataset.cp !== '1m') b.disabled = !hasCandles; });
+    if (chartP !== '1m' && hasCandles) { drawCandles(q, w, h, v); return; }
+    $('cinfo').textContent = chartP !== '1m' ? '이 항목은 일 · 주 · 월 차트가 없어서 1분 그래프를 보여 줘요.' : '';
     const pts = q.hist.map(x => x.p);
     ctx.font = '11px ' + v('--sans');
     if (pts.length < 2) { ctx.fillStyle = v('--dim'); ctx.textBaseline = 'middle'; ctx.fillText('차트 데이터를 모으는 중이에요', 8, h / 2); return; }
