@@ -162,19 +162,20 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
 .dash h2 { margin: 0; font: 600 18px var(--sans); color: #fff; }
 .dash h2.dash-sub { font-size: 14px; margin-top: 6px; }
 .dash-head span { color: var(--dim); font: 12px var(--mono); }
-.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-@media (max-width: 900px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .cards { grid-template-columns: minmax(0, 1fr); } }
-.card { font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr) 124px; column-gap: 10px; row-gap: 6px; align-items: stretch; }
+.cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 1100px) { .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.card { font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--line); padding: 6px 8px; display: grid; grid-template-columns: minmax(0, 1fr) 74px; column-gap: 6px; row-gap: 3px; align-items: stretch; min-width: 0; }
 .card:hover { border-color: var(--amber); }
-.card h3 { grid-column: 1 / -1; margin: 0; font: 600 14px var(--sans); color: #fff; }
-.card h3 small { display: block; font-weight: 400; font-size: 11px; color: var(--dim); margin-top: 1px; }
-.card svg { width: 100%; height: 66px; display: block; align-self: center; }
-.card .box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 8px 4px; background: #232b32; color: var(--fg); min-height: 66px; }
+.card h3 { grid-column: 1 / -1; margin: 0; font: 600 12px var(--sans); color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card h3 small { font-weight: 400; font-size: 10px; color: var(--dim); margin-left: 5px; }
+.card svg { width: 100%; height: 40px; display: block; align-self: center; }
+.card .box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 3px 2px; background: #232b32; color: var(--fg); min-height: 40px; }
 .card .box.up { background: var(--up); color: #06100b; }
 .card .box.down { background: var(--down); color: #14060a; }
-.card .box b { font: 600 17px var(--mono); }
-.card .box span { font: 12px var(--mono); }
+.card .box b { font: 600 13px var(--mono); }
+.card .box span { font: 10px var(--mono); }
 @media (max-width: 600px) { #hDesc { display: none; } .scale span { width: 38px; } }
 .h-sec { position: absolute; background: #12181c; }
 .h-sl, .h-il { position: absolute; left: 0; right: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1053,10 +1054,10 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
   // ---------- 대시보드: 지표 카드 ----------
   // 지수 · VIX · 달러 인덱스 · 환율 · 금 · 유가 · 국채 금리는 중계 서버(/macro, 한국투자증권)에서 1분마다,
   // 비트코인 · 이더리움은 바이낸스에서 받아요. 왼쪽은 작은 봉 그래프, 오른쪽 상자는 전일 대비예요. 카드를 누르면 큰 차트가 열려요.
-  const DASH = [['NQF', '나스닥100 선물', '30일'], ['SPX', 'S&P500', '30일'], ['SOX', '필라델피아 반도체 SOX', '30일'],
-    ['VIX', 'VIX', '30일'], ['DXY', '달러 인덱스 DXY', '30일 · 환율로 계산 · 종가 기준'], ['USDKRW', '원/달러', '30일'],
-    ['GOLD', '골드', '30일 · $/oz'], ['WTI', '오일 WTI', '30일 · $/bbl'], ['US10Y', '미국 10년 국채', '30일'],
-    ['US1Y', '미국 1년 국채', '30일'], ['BTC', '비트코인', '48시간 · 1시간봉 · USDT'], ['ETH', '이더리움', '48시간 · 1시간봉 · USDT']];
+  const DASH = [['NQF', '나스닥100 선물', '30일'], ['SPX', 'S&P500', '30일'], ['SOX', '반도체 SOX', '30일'],
+    ['VIX', 'VIX', '30일'], ['DXY', '달러 인덱스', '30일 · 계산값'], ['USDKRW', '원/달러', '30일'],
+    ['GOLD', '골드', '30일 · $/oz'], ['WTI', 'WTI 유가', '30일 · $/bbl'], ['US10Y', '미 국채 10년', '30일'],
+    ['US1Y', '미 국채 1년', '30일'], ['BTC', '비트코인', '48시간'], ['ETH', '이더리움', '48시간']];
   const macro = new Map(), cardEl = new Map(), cspark = {};
   let macroAt = 0, macroBusy = false, csparkAt = 0;
   // 카드를 누르면 여는 큰 차트용 항목 (시세판에는 나오지 않아요)
