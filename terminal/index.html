@@ -152,6 +152,28 @@ td.t { color: var(--dim); }
 .heat { position: absolute; inset: 0; background: var(--line); font-family: var(--sans); }
 .heatwrap .heatscroll { min-height: 240px; }
 body.hm .foot { display: none; }
+
+/* dashboard: 지표 카드 + 히트맵을 한 화면에. 이 화면만 세로로 스크롤돼요 */
+body.dashv { height: auto; min-height: 100dvh; }
+body.dashv .heatwrap { flex: none; }
+body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
+.dash { display: flex; flex-direction: column; gap: 12px; font-family: var(--sans); }
+.dash-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.dash h2 { margin: 0; font: 600 18px var(--sans); color: #fff; }
+.dash h2.dash-sub { font-size: 14px; margin-top: 6px; }
+.dash-head span { color: var(--dim); font: 12px var(--mono); }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .cards { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr) 124px; column-gap: 10px; row-gap: 6px; align-items: stretch; }
+.card h3 { grid-column: 1 / -1; margin: 0; font: 600 14px var(--sans); color: #fff; }
+.card h3 small { display: block; font-weight: 400; font-size: 11px; color: var(--dim); margin-top: 1px; }
+.card svg { width: 100%; height: 66px; display: block; align-self: center; }
+.card .box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 8px 4px; background: #232b32; color: var(--fg); min-height: 66px; }
+.card .box.up { background: var(--up); color: #06100b; }
+.card .box.down { background: var(--down); color: #14060a; }
+.card .box b { font: 600 17px var(--mono); }
+.card .box span { font: 12px var(--mono); }
 @media (max-width: 600px) { #hDesc { display: none; } .scale span { width: 38px; } }
 .h-sec { position: absolute; background: #12181c; }
 .h-sl, .h-il { position: absolute; left: 0; right: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -206,6 +228,7 @@ body.hm .foot { display: none; }
   <div class="views" role="group" aria-label="화면 전환">
     <button class="key" type="button" data-view="board" aria-pressed="true">BOARD<small>시세판</small></button>
     <button class="key" type="button" data-view="heatmap" aria-pressed="false">HEATMAP<small>히트맵</small></button>
+    <button class="key" type="button" data-view="dash" aria-pressed="false">DASH<small>대시보드</small></button>
   </div>
   <div class="clocks" id="clocks"></div>
   <div class="srcs" id="srcs"></div>
@@ -270,6 +293,12 @@ body.hm .foot { display: none; }
     <p class="note" id="dNote"></p>
   </aside>
 </div>
+
+<section class="dash" id="dash" hidden>
+  <div class="dash-head"><h2>증시 대시보드</h2><span id="dashTime"></span></div>
+  <div class="cards" id="cards"></div>
+  <h2 class="dash-sub">섹터별 등락</h2>
+</section>
 
 <section class="heatwrap" id="heatWrap" hidden>
   <div class="hbar">
@@ -519,7 +548,7 @@ body.hm .foot { display: none; }
       else openUpbitWS();
       upPick.slice(0, 15).forEach((p, i) => setTimeout(() => { const q = inst.get('UP-' + p.m); if (q && !q.seeded) loadUpbitCandles(q, 60); }, 100 + i * 120));
       if (!selected || !inst.get(selected)) select('UP-' + upPick[0].m);
-      if (view === 'heatmap' && hmMode === 'crypto') layoutHeat();
+      if (heatOn() && hmMode === 'crypto') layoutHeat();
     } catch (e) {
       if (!upbitCodes.length) setSrc('upbit', 'err', e.message);
       secNote.UPBIT.textContent = upbitCodes.length ? '' : '업비트에 연결하지 못했어요. 10초 뒤 다시 시도해요.';
@@ -773,7 +802,7 @@ body.hm .foot { display: none; }
       }
       done += batch.length;
       secNote.US.textContent = done < N ? `${done}/${N}종목 불러옴 · 나머지는 1분 안에 채워져요` : '';
-      if (view === 'heatmap' && hmMode === 'us') paintHeat();
+      if (heatOn() && hmMode === 'us') paintHeat();
       await sleep(Math.max(0, 61000 - (Date.now() - win)));
       if (gen !== fhGen) return;
     }
@@ -886,7 +915,7 @@ body.hm .foot { display: none; }
         setSrc('kis', 'err', err);
         secNote.KR.textContent = '중계 서버 응답 오류: ' + (err || '알 수 없음');
       }
-      if (first && view === 'heatmap' && hmMode === 'kr') layoutHeat();
+      if (first && heatOn() && hmMode === 'kr') layoutHeat();
       first = false;
       await sleep(ok ? (open ? 3000 : 60000) : 15000);
     }
@@ -917,6 +946,7 @@ body.hm .foot { display: none; }
     if (gen !== krGen) return;
     startUsRelay(h);
     krRun(gen);
+    dashTick(); // 대시보드를 보고 있으면 지표도 바로 받아요
     const cur = inst.get(selected);
     if (cur && cur.kcode && !cur.full) select(selected); // 잠금이 풀린 뒤에 차트를 불러와요
   }
@@ -931,7 +961,8 @@ body.hm .foot { display: none; }
         if (it.cap) { q.cap = it.cap / 1e4; capReal = true; } // 억원 → 조원
       }
       for (const it of sn.idx || []) { const q = inst.get('KR-I' + it.code); if (q) applyKr(q, it); }
-      if (view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
+      if (sn.macro) { applyMacro(sn.macro); macroAt = Math.min(macroAt, Date.now() - 61000); } // 화면은 바로 채우고, 새 값은 곧 다시 받아요
+      if (heatOn() && hmMode !== 'crypto') layoutHeat();
       flush(); // 다음 갱신 주기를 기다리지 않고 바로 그려요
     } catch (_) {}
   }
@@ -969,7 +1000,7 @@ body.hm .foot { display: none; }
     } else if (selected && inst.get(selected) && inst.get(selected).sec === 'US') select(selected);
     usRelayLoop(gen);
     setTimeout(() => krCapLoad(gen), 4000);
-    if (view === 'heatmap') layoutHeat();
+    if (heatOn()) layoutHeat();
   }
   function applyUs(r) {
     for (const it of r.items || []) {
@@ -998,7 +1029,7 @@ body.hm .foot { display: none; }
         await get(chunks[ci++ % chunks.length]);
       }
       if (gen !== relayGen) return;
-      if (first && view === 'heatmap' && hmMode === 'us') layoutHeat();
+      if (first && heatOn() && hmMode === 'us') layoutHeat();
       first = false;
       const open = usOpenNow();
       secNote.US.textContent = ok ? (open ? '' : '장 마감 · 마지막 가격') : '미국 시세 오류: ' + (err || '알 수 없음');
@@ -1013,9 +1044,70 @@ body.hm .foot { display: none; }
         for (const it of r.items || []) { const q = inst.get('KR-' + it.code); if (q && it.cap) { q.cap = it.cap / 1e4; capReal = true; } } // 억원 → 조원
       } catch (_) {}
     }
-    if (gen === relayGen && view === 'heatmap' && hmMode !== 'crypto') layoutHeat();
+    if (gen === relayGen && heatOn() && hmMode !== 'crypto') layoutHeat();
     setTimeout(() => { if (gen === relayGen) krCapLoad(gen); }, 6 * 3600 * 1000);
   }
+
+  // ---------- 대시보드: 지표 카드 ----------
+  // 지수 · VIX · 달러 인덱스 · 환율 · 금 · 유가 · 국채 금리는 중계 서버(/macro, 한국투자증권)에서 1분마다,
+  // 비트코인 · 이더리움은 바이낸스에서 받아요. 선은 기간 전체의 흐름, 오른쪽 상자는 전일 대비예요.
+  const DASH = [['NQF', '나스닥100 선물', '30일'], ['SPX', 'S&P500', '30일'], ['SOX', '필라델피아 반도체 SOX', '30일'],
+    ['VIX', 'VIX', '30일'], ['DXY', '달러 인덱스 DXY', '30일 · 환율로 계산'], ['USDKRW', '원/달러', '30일'],
+    ['GOLD', '골드', '30일 · $/oz'], ['WTI', '오일 WTI', '30일 · $/bbl'], ['US10Y', '미국 10년 국채', '30일'],
+    ['US1Y', '미국 1년 국채', '30일'], ['BTC', '비트코인', '48시간 · USDT'], ['ETH', '이더리움', '48시간 · USDT']];
+  const macro = new Map(), cardEl = new Map(), cspark = {};
+  let macroAt = 0, macroBusy = false, csparkAt = 0;
+  function buildDash() {
+    if (cardEl.size) return;
+    for (const [id, name, sub] of DASH) {
+      const c = document.createElement('div'); c.className = 'card';
+      c.innerHTML = '<h3></h3><svg viewBox="0 0 300 66" preserveAspectRatio="none" aria-hidden="true"><path stroke="none"/><polyline fill="none" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg><div class="box"><b>—</b><span></span></div>';
+      const h3 = c.querySelector('h3'); h3.append(name); const sm = document.createElement('small'); sm.textContent = sub; h3.append(sm);
+      $('cards').appendChild(c);
+      cardEl.set(id, { box: c.querySelector('.box'), val: c.querySelector('b'), chg: c.querySelector('span'), line: c.querySelector('polyline'), area: c.querySelector('path') });
+    }
+  }
+  function paintCard(id) {
+    const el = cardEl.get(id); if (!el) return;
+    let price = null, prev = null, spark = null, kind = 'price', dp = 2;
+    if (id === 'BTC' || id === 'ETH') { const q = inst.get('BN-' + id); price = q.last; prev = q.prev; dp = id === 'BTC' ? 1 : 2; spark = cspark[id] && price != null ? cspark[id].concat(price) : cspark[id]; }
+    else { const m = macro.get(id); if (m) ({ price, prev, spark, kind, dp } = m); }
+    if (price == null) { el.val.textContent = '—'; el.chg.textContent = ''; el.box.className = 'box'; return; }
+    const diff = prev ? price - prev : null;
+    el.val.textContent = kind === 'yield' ? price.toFixed(3) + '%' : num(price, dp);
+    el.chg.textContent = diff == null ? '' : kind === 'yield' ? sgn(diff) + (diff * 100).toFixed(1) + 'bp' : fmtPct(diff / prev * 100);
+    el.box.className = 'box ' + (diff == null || diff === 0 ? '' : diff > 0 ? 'up' : 'down');
+    if (spark && spark.length > 1) {
+      const mn = Math.min(...spark), mx = Math.max(...spark), rg = mx - mn || 1;
+      const pts = spark.map((v, i) => [(i / (spark.length - 1) * 300).toFixed(1), (61 - (v - mn) / rg * 56).toFixed(1)]);
+      const col = spark[spark.length - 1] >= spark[0] ? 'var(--up)' : 'var(--down)'; // 선 색은 기간 처음 대비 방향
+      el.line.setAttribute('points', pts.map(p => p.join(',')).join(' ')); el.line.setAttribute('stroke', col);
+      el.area.setAttribute('d', 'M0,66 L' + pts.map(p => p.join(',')).join(' L') + ' L300,66 Z'); el.area.setAttribute('fill', col); el.area.setAttribute('fill-opacity', '0.14');
+    }
+  }
+  function paintDash() {
+    for (const [id] of DASH) paintCard(id);
+    $('dashTime').textContent = macroAt ? new Date(macroAt).toLocaleString('sv-SE', { timeZone: 'Asia/Seoul' }).slice(0, 16) + ' KST 기준' : '';
+  }
+  function applyMacro(r) {
+    if (!r || !Array.isArray(r.items)) return;
+    for (const it of r.items) macro.set(it.id, it);
+    macroAt = r.at || Date.now();
+    if (view === 'dash') paintDash();
+  }
+  async function dashTick() { // 대시보드를 보고 있을 때만 새로 받아요
+    if (view !== 'dash') return;
+    if (relayReady && !macroBusy && Date.now() - macroAt > 60000) {
+      macroBusy = true;
+      try { applyMacro(await krFetch('/macro')); } catch (_) {}
+      macroBusy = false;
+    }
+    if (Date.now() - csparkAt > 10 * 60 * 1000) {
+      csparkAt = Date.now();
+      for (const id of ['BTC', 'ETH']) raceJSON(`/api/v3/klines?symbol=${id}USDT&interval=1h&limit=48`).then(k => { cspark[id] = k.map(r => +r[4]); paintCard(id); }).catch(() => { csparkAt = 0; });
+    }
+  }
+  setInterval(dashTick, 15000);
 
   // ---------- 잠금 화면 (비밀번호) ----------
   // 시세는 중계 서버가 로그인 토큰을 확인한 뒤에만 내려 줘요. 이 화면은 그 토큰을 받는 창구예요.
@@ -1085,7 +1177,7 @@ body.hm .foot { display: none; }
     const usTop = Object.keys(usCaps).map(c => inst.get('US-' + c)).sort(byCap);
     const krTop = HEAT_KR.flatMap(([, l]) => l.map(x => inst.get('KR-' + x[0]))).sort(byCap);
     // 한국 히트맵을 보고 있으면 한국 종목 먼저, 아니면 미국 큰 종목 → 한국 → 나머지 미국 순서로 채워요
-    const order = view === 'heatmap' && hmMode === 'kr' ? [...krTop, ...usTop] : [...usTop.slice(0, 45), ...krTop, ...usTop.slice(45)];
+    const order = heatOn() && hmMode === 'kr' ? [...krTop, ...usTop] : [...usTop.slice(0, 45), ...krTop, ...usTop.slice(45)];
     order.forEach(add);
     return { us, kr };
   }
@@ -1550,23 +1642,30 @@ body.hm .foot { display: none; }
 
   // ---------- views ----------
   let view = 'board';
+  const heatOn = () => view === 'heatmap' || view === 'dash'; // 히트맵이 화면에 보이는 상태
   function setView(v) {
-    view = v === 'heatmap' ? 'heatmap' : 'board';
+    view = v === 'heatmap' || v === 'dash' ? v : 'board';
     rtDeclareSoon();
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
-    $('main').hidden = view !== 'board'; $('heatWrap').hidden = view !== 'heatmap';
+    $('main').hidden = view !== 'board'; $('heatWrap').hidden = !heatOn(); $('dash').hidden = view !== 'dash';
     document.body.classList.toggle('hm', view === 'heatmap');
+    document.body.classList.toggle('dashv', view === 'dash');
     tip.hidden = true; tipFor = null;
-    const want = view === 'heatmap' ? '#heatmap' : '';
+    const want = view === 'board' ? '' : '#' + view;
     if (location.hash !== want) { try { history.replaceState(null, '', want || location.pathname + location.search); } catch (_) {} }
-    if (view === 'heatmap') layoutHeat(); else paintDetail();
+    if (view === 'dash') { // 대시보드의 히트맵은 미국 주식 기준이에요
+      if (usReady() && hmMode !== 'us') { hmMode = 'us'; document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us'))); }
+      buildDash(); paintDash(); dashTick();
+    }
+    if (heatOn()) layoutHeat(); else paintDetail();
   }
   document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
-  window.addEventListener('hashchange', () => setView(location.hash === '#heatmap' ? 'heatmap' : 'board'));
+  const hashView = () => (location.hash === '#heatmap' ? 'heatmap' : location.hash === '#dash' ? 'dash' : 'board');
+  window.addEventListener('hashchange', () => setView(hashView()));
   let rz;
-  window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => view === 'heatmap' ? layoutHeat() : paintDetail()); });
+  window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => heatOn() ? layoutHeat() : paintDetail()); });
   // crypto tile sizes follow 24h value, so re-layout once a minute while visible
-  setInterval(() => { if (view === 'heatmap' && !tipFor && (hmMode === 'crypto' || capReal)) layoutHeat(); }, 60000);
+  setInterval(() => { if (heatOn() && !tipFor && (hmMode === 'crypto' || capReal)) layoutHeat(); }, 60000);
 
   // ---------- render loop ----------
   let firstPaintAt = 0;
@@ -1577,12 +1676,13 @@ body.hm .foot { display: none; }
     for (const q of dirty) {
       if (q.row) paintRow(q);
       if (q.id === selected) detail = true;
-      if (view === 'heatmap') { const r = tiles.get(q.id); if (r) paintTile(r); }
+      if (heatOn()) { const r = tiles.get(q.id); if (r) paintTile(r); }
       q.dir = 0;
     }
     dirty.clear();
     if (detail && view === 'board') paintDetail();
-    if (view === 'heatmap') { if (!tiles.size) layoutHeat(); else paintHeat(); }
+    if (heatOn()) { if (!tiles.size) layoutHeat(); else paintHeat(); }
+    if (view === 'dash') { paintCard('BTC'); paintCard('ETH'); }
     // 미국·한국 시세판이 처음 다 채워진 시점을 재서 보여 줘요 (페이지를 열기 시작한 때부터)
     if (!firstPaintAt && $('lock').hidden && US_BOARD.every(b => inst.get('US-' + b[0]).last != null) && KR_BOARD.every(c => inst.get('KR-' + c).last != null)) {
       firstPaintAt = performance.now();
@@ -1607,12 +1707,12 @@ body.hm .foot { display: none; }
     krUrl = v || KR_PROXY_DEFAULT;
     startKR();
     say(krUrl ? '한국 주식 서버 주소를 저장했어요. 시세를 불러오는 중이에요.' : '서버 주소를 지웠어요.');
-    if (view === 'heatmap') layoutHeat();
+    if (heatOn()) layoutHeat();
   });
   $('krDel').addEventListener('click', () => {
     $('krUrl').value = ''; store.set('tickr-kr-proxy', null); krUrl = KR_PROXY_DEFAULT;
     startKR(); say('한국 주식 서버 주소를 삭제했어요.');
-    if (view === 'heatmap') layoutHeat();
+    if (heatOn()) layoutHeat();
   });
   $('setBtn').addEventListener('click', () => {
     const open = $('settings').hidden;
@@ -1624,19 +1724,19 @@ body.hm .foot { display: none; }
     secNote.US.textContent = '';
     startFinnhub();
     say(fhKey ? 'Finnhub 키를 저장했어요. 미국 주식 시세를 불러오는 중이에요.' : '키가 비어 있어요.', !fhKey);
-    if (view === 'heatmap') layoutHeat();
+    if (heatOn()) layoutHeat();
   });
   $('fhDel').addEventListener('click', () => {
     fhKey = ''; $('fhKey').value = ''; store.set('tickr-finnhub', null);
     startFinnhub(); say('Finnhub 키를 삭제했어요.');
-    if (view === 'heatmap') layoutHeat();
+    if (heatOn()) layoutHeat();
   });
   function applyColors() {
     document.documentElement.classList.toggle('kr', krColors);
     $('colGlobal').setAttribute('aria-pressed', String(!krColors));
     $('colKr').setAttribute('aria-pressed', String(krColors));
     inst.forEach(q => { if (q.row) dirty.add(q); });
-    if (view === 'heatmap') { paintScale(); paintHeat(); } else paintDetail();
+    if (heatOn()) { paintScale(); paintHeat(); } else paintDetail();
   }
   $('colGlobal').addEventListener('click', () => { krColors = false; store.set('tickr-colors', 'global'); applyColors(); });
   $('colKr').addEventListener('click', () => { krColors = true; store.set('tickr-colors', 'kr'); applyColors(); });
@@ -1666,7 +1766,7 @@ body.hm .foot { display: none; }
     if (raw === 'KR') { krColors = !krColors; store.set('tickr-colors', krColors ? 'kr' : 'global'); applyColors(); say(krColors ? '상승 빨강 · 하락 파랑' : '상승 초록 · 하락 빨강'); return; }
     const q = findInst(raw);
     if (!q) { say(`'${raw}'을(를) 찾지 못했어요. 업비트 상위 60, 바이낸스 6, 미국 대형주 약 100개를 지원해요. HELP를 입력하면 사용법이 나와요.`, true); return; }
-    if (view === 'heatmap' && (q.sec === 'UPBIT' || q.sec === 'US' || (q.sec === 'KR' && q.kcode))) {
+    if (heatOn() && (q.sec === 'UPBIT' || q.sec === 'US' || (q.sec === 'KR' && q.kcode))) {
       const mode = q.sec === 'UPBIT' ? 'crypto' : q.sec === 'KR' ? 'kr' : 'us';
       if (hmMode !== mode) setHm(mode);
       if (hitTile(q.id)) { say(`${q.code} ${q.name !== q.code ? q.name + ' ' : ''}${fmtPct(q.pct)}`); return; }
@@ -1743,7 +1843,7 @@ body.hm .foot { display: none; }
   initUpbit();
   initBinance();
   initFx();
-  if (location.hash === '#heatmap') setView('heatmap');
+  if (hashView() !== 'board') setView(hashView());
 })();
 </script>
 </body>
