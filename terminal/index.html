@@ -165,7 +165,8 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 900px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .cards { grid-template-columns: minmax(0, 1fr); } }
-.card { background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr) 124px; column-gap: 10px; row-gap: 6px; align-items: stretch; }
+.card { font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr) 124px; column-gap: 10px; row-gap: 6px; align-items: stretch; }
+.card:hover { border-color: var(--amber); }
 .card h3 { grid-column: 1 / -1; margin: 0; font: 600 14px var(--sans); color: #fff; }
 .card h3 small { display: block; font-weight: 400; font-size: 11px; color: var(--dim); margin-top: 1px; }
 .card svg { width: 100%; height: 66px; display: block; align-self: center; }
@@ -285,6 +286,7 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
       <button class="key" type="button" data-cp="W" aria-pressed="false">주</button>
       <button class="key" type="button" data-cp="M" aria-pressed="false">월</button>
       <span class="sp"></span>
+      <button class="key" type="button" id="cBack" hidden>← 대시보드</button>
       <button class="key" type="button" id="cBig" aria-pressed="false">크게</button>
     </div>
     <canvas class="chart" id="chart"></canvas>
@@ -1050,39 +1052,63 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
 
   // ---------- 대시보드: 지표 카드 ----------
   // 지수 · VIX · 달러 인덱스 · 환율 · 금 · 유가 · 국채 금리는 중계 서버(/macro, 한국투자증권)에서 1분마다,
-  // 비트코인 · 이더리움은 바이낸스에서 받아요. 선은 기간 전체의 흐름, 오른쪽 상자는 전일 대비예요.
+  // 비트코인 · 이더리움은 바이낸스에서 받아요. 왼쪽은 작은 봉 그래프, 오른쪽 상자는 전일 대비예요. 카드를 누르면 큰 차트가 열려요.
   const DASH = [['NQF', '나스닥100 선물', '30일'], ['SPX', 'S&P500', '30일'], ['SOX', '필라델피아 반도체 SOX', '30일'],
-    ['VIX', 'VIX', '30일'], ['DXY', '달러 인덱스 DXY', '30일 · 환율로 계산'], ['USDKRW', '원/달러', '30일'],
+    ['VIX', 'VIX', '30일'], ['DXY', '달러 인덱스 DXY', '30일 · 환율로 계산 · 종가 기준'], ['USDKRW', '원/달러', '30일'],
     ['GOLD', '골드', '30일 · $/oz'], ['WTI', '오일 WTI', '30일 · $/bbl'], ['US10Y', '미국 10년 국채', '30일'],
-    ['US1Y', '미국 1년 국채', '30일'], ['BTC', '비트코인', '48시간 · USDT'], ['ETH', '이더리움', '48시간 · USDT']];
+    ['US1Y', '미국 1년 국채', '30일'], ['BTC', '비트코인', '48시간 · 1시간봉 · USDT'], ['ETH', '이더리움', '48시간 · 1시간봉 · USDT']];
   const macro = new Map(), cardEl = new Map(), cspark = {};
   let macroAt = 0, macroBusy = false, csparkAt = 0;
+  // 카드를 누르면 여는 큰 차트용 항목 (시세판에는 나오지 않아요)
+  for (const [id, name] of DASH) if (id !== 'BTC' && id !== 'ETH') mk('MC-' + id, { sec: 'MACRO', code: id, name, cur: 'USD', dp: 2, src: '한국투자증권', basis: '전일 종가 대비' });
+  function openCard(id) {
+    userPicked = true;
+    setView('board');
+    setBig(true);
+    select(id === 'BTC' || id === 'ETH' ? 'BN-' + id : 'MC-' + id);
+    if (chartP === '1m') setChartP('D'); else paintDetail();
+    window.scrollTo(0, 0);
+  }
   function buildDash() {
     if (cardEl.size) return;
     for (const [id, name, sub] of DASH) {
-      const c = document.createElement('div'); c.className = 'card';
-      c.innerHTML = '<h3></h3><svg viewBox="0 0 300 66" preserveAspectRatio="none" aria-hidden="true"><path stroke="none"/><polyline fill="none" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg><div class="box"><b>—</b><span></span></div>';
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'card'; c.title = name + ' 큰 차트 보기';
+      c.innerHTML = '<h3></h3><svg viewBox="0 0 300 66" preserveAspectRatio="none" aria-hidden="true"></svg><div class="box"><b>—</b><span></span></div>';
       const h3 = c.querySelector('h3'); h3.append(name); const sm = document.createElement('small'); sm.textContent = sub; h3.append(sm);
+      c.addEventListener('click', () => openCard(id));
       $('cards').appendChild(c);
-      cardEl.set(id, { box: c.querySelector('.box'), val: c.querySelector('b'), chg: c.querySelector('span'), line: c.querySelector('polyline'), area: c.querySelector('path') });
+      cardEl.set(id, { box: c.querySelector('.box'), val: c.querySelector('b'), chg: c.querySelector('span'), svg: c.querySelector('svg'), key: '' });
     }
   }
   function paintCard(id) {
     const el = cardEl.get(id); if (!el) return;
-    let price = null, prev = null, spark = null, kind = 'price', dp = 2;
-    if (id === 'BTC' || id === 'ETH') { const q = inst.get('BN-' + id); price = q.last; prev = q.prev; dp = id === 'BTC' ? 1 : 2; spark = cspark[id] && price != null ? cspark[id].concat(price) : cspark[id]; }
-    else { const m = macro.get(id); if (m) ({ price, prev, spark, kind, dp } = m); }
+    let price = null, prev = null, cs = null, kind = 'price', dp = 2;
+    if (id === 'BTC' || id === 'ETH') {
+      const q = inst.get('BN-' + id); price = q.last; prev = q.prev; dp = id === 'BTC' ? 1 : 2;
+      cs = cspark[id];
+      if (cs && cs.length && price != null) { const l = cs[cs.length - 1]; cs = cs.slice(0, -1).concat([[l[0], Math.max(l[1], price), Math.min(l[2], price), price]]); } // 마지막 봉은 지금 가격으로
+    } else { const m = macro.get(id); if (m) ({ price, prev, cs, kind, dp } = m); }
+    const key = price + '|' + prev + '|' + (cs ? cs.length : 0) + '|' + krColors;
+    if (key === el.key) return; // 바뀐 게 없으면 다시 그리지 않아요
+    el.key = key;
     if (price == null) { el.val.textContent = '—'; el.chg.textContent = ''; el.box.className = 'box'; return; }
     const diff = prev ? price - prev : null;
     el.val.textContent = kind === 'yield' ? price.toFixed(3) + '%' : num(price, dp);
     el.chg.textContent = diff == null ? '' : kind === 'yield' ? sgn(diff) + (diff * 100).toFixed(1) + 'bp' : fmtPct(diff / prev * 100);
     el.box.className = 'box ' + (diff == null || diff === 0 ? '' : diff > 0 ? 'up' : 'down');
-    if (spark && spark.length > 1) {
-      const mn = Math.min(...spark), mx = Math.max(...spark), rg = mx - mn || 1;
-      const pts = spark.map((v, i) => [(i / (spark.length - 1) * 300).toFixed(1), (61 - (v - mn) / rg * 56).toFixed(1)]);
-      const col = spark[spark.length - 1] >= spark[0] ? 'var(--up)' : 'var(--down)'; // 선 색은 기간 처음 대비 방향
-      el.line.setAttribute('points', pts.map(p => p.join(',')).join(' ')); el.line.setAttribute('stroke', col);
-      el.area.setAttribute('d', 'M0,66 L' + pts.map(p => p.join(',')).join(' L') + ' L300,66 Z'); el.area.setAttribute('fill', col); el.area.setAttribute('fill-opacity', '0.14');
+    if (cs && cs.length > 1) { // 작은 봉 그래프: 봉마다 [시, 고, 저, 종]
+      let mn = Infinity, mx = -Infinity;
+      for (const b of cs) { mn = Math.min(mn, b[2]); mx = Math.max(mx, b[1]); }
+      const rg = mx - mn || 1, step = 300 / cs.length, bw = Math.max(1.5, step * 0.62);
+      const Y = v => (62 - (v - mn) / rg * 58).toFixed(1);
+      let html = '';
+      cs.forEach((b, i) => {
+        const x = (i + 0.5) * step, col = b[3] >= b[0] ? 'var(--up)' : 'var(--down)';
+        const y1 = +Y(Math.max(b[0], b[3])), y2 = +Y(Math.min(b[0], b[3]));
+        html += `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(b[1])}" y2="${Y(b[2])}" stroke="${col}" stroke-width="1" vector-effect="non-scaling-stroke"/>`
+          + `<rect x="${(x - bw / 2).toFixed(1)}" y="${y1}" width="${bw.toFixed(1)}" height="${Math.max(1, y2 - y1).toFixed(1)}" fill="${col}"/>`;
+      });
+      el.svg.innerHTML = html;
     }
   }
   function paintDash() {
@@ -1091,7 +1117,11 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
   }
   function applyMacro(r) {
     if (!r || !Array.isArray(r.items)) return;
-    for (const it of r.items) macro.set(it.id, it);
+    for (const it of r.items) {
+      macro.set(it.id, it);
+      const q = inst.get('MC-' + it.id);
+      if (q) { q.dp = it.dp; if (q.last !== it.price || q.prev !== it.prev) upd(q, { last: it.price, prev: it.prev }); }
+    }
     macroAt = r.at || Date.now();
     if (view === 'dash') paintDash();
   }
@@ -1104,7 +1134,7 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
     }
     if (Date.now() - csparkAt > 10 * 60 * 1000) {
       csparkAt = Date.now();
-      for (const id of ['BTC', 'ETH']) raceJSON(`/api/v3/klines?symbol=${id}USDT&interval=1h&limit=48`).then(k => { cspark[id] = k.map(r => +r[4]); paintCard(id); }).catch(() => { csparkAt = 0; });
+      for (const id of ['BTC', 'ETH']) raceJSON(`/api/v3/klines?symbol=${id}USDT&interval=1h&limit=48`).then(k => { cspark[id] = k.map(r => [+r[1], +r[2], +r[3], +r[4]]); paintCard(id); }).catch(() => { csparkAt = 0; });
     }
   }
   setInterval(dashTick, 15000);
@@ -1276,7 +1306,7 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
   function paintDetail() {
     const q = inst.get(selected);
     if (!q) return;
-    const secLabel = SECTIONS.find(s => s.id === q.sec).label;
+    const secLabel = (SECTIONS.find(s => s.id === q.sec) || { label: 'INDICATOR' }).label;
     $('dCode').textContent = q.code + ' · ' + secLabel;
     $('dName').textContent = q.name;
     const S = $('stats');
@@ -1303,7 +1333,7 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
   let chartP = store.get('tickr-chart') || '1m', hoverX = null;
   const MAS = [[20, '#f5c542'], [60, '#c77dff'], [200, '#e6edf0']]; // 20 · 60 · 200 이동평균선 색
   const P_KO = { D: '일', W: '주', M: '월' };
-  const candleKind = q => (q.market ? 'upbit' : q.sym ? 'binance' : q.kcode ? 'kr' : q.id.startsWith('KR-I') ? 'kridx' : q.sec === 'US' ? 'us' : null);
+  const candleKind = q => (q.market ? 'upbit' : q.sym ? 'binance' : q.kcode ? 'kr' : q.id.startsWith('KR-I') ? 'kridx' : q.sec === 'US' ? 'us' : q.sec === 'MACRO' ? 'macro' : null);
   const fmtD = d => d.slice(0, 4) + '.' + d.slice(4, 6) + (d.length > 6 ? '.' + d.slice(6, 8) : '');
   async function loadCandles(q, p) {
     q.cd = q.cd || {};
@@ -1313,7 +1343,8 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
     const kind = candleKind(q);
     let rows = null, err = '';
     try {
-      if (kind === 'kr') rows = (await krFetch(`/candles?code=${q.kcode}&p=${p}`)).rows;
+      if (kind === 'macro') rows = (await krFetch(`/macrocandles?id=${q.code}&p=${p}`)).rows;
+      else if (kind === 'kr') rows = (await krFetch(`/candles?code=${q.kcode}&p=${p}`)).rows;
       else if (kind === 'kridx') rows = (await krFetch(`/candles?code=${q.id.slice(4)}&p=${p}&idx=1`)).rows;
       else if (kind === 'us') rows = (await krFetch(`/uscandles?symbol=${encodeURIComponent(q.code)}&p=${p}`)).rows;
       else if (kind === 'upbit') {
@@ -1330,6 +1361,7 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
         rows = k.map(r => ({ d: new Date(r[0]).toISOString().slice(0, 10).replace(/-/g, ''), o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }));
       }
     } catch (e) { err = e.message || '불러오지 못했어요'; }
+    if (!err && !(rows && rows.length)) err = '받은 자료가 없어요';
     q.cd[p] = { at: err ? Date.now() - 4.5 * 60 * 1000 : Date.now(), rows: rows && rows.length ? rows : (cur ? cur.rows : null), loading: false, err };
     if (q.id === selected && chartP === p) drawChart(q);
   }
@@ -1341,18 +1373,18 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
   }
   document.querySelectorAll('[data-cp]').forEach(b => b.addEventListener('click', () => setChartP(b.dataset.cp)));
   document.querySelectorAll('[data-cp]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cp === chartP)));
-  $('cBig').addEventListener('click', () => {
-    const on = !$('main').classList.contains('big');
+  function setBig(on) {
     $('main').classList.toggle('big', on);
     $('cBig').setAttribute('aria-pressed', String(on));
     $('cBig').textContent = on ? '작게' : '크게';
-    paintDetail();
-  });
+  }
+  $('cBig').addEventListener('click', () => { setBig(!$('main').classList.contains('big')); paintDetail(); });
+  $('cBack').addEventListener('click', () => { setBig(false); setView('dash'); });
   canvas.addEventListener('pointermove', e => { hoverX = e.offsetX; if (chartP !== '1m') drawChart(inst.get(selected)); });
   canvas.addEventListener('pointerleave', () => { hoverX = null; if (chartP !== '1m') drawChart(inst.get(selected)); });
   function drawCandles(q, w, h, v) {
     const info = $('cinfo'), p = chartP;
-    if (!relayReady && (candleKind(q) === 'kr' || candleKind(q) === 'kridx' || candleKind(q) === 'us')) { info.textContent = '로그인하면 불러와요.'; return; }
+    if (!relayReady && ['kr', 'kridx', 'us', 'macro'].includes(candleKind(q))) { info.textContent = '로그인하면 불러와요.'; return; }
     loadCandles(q, p);
     const cd = q.cd && q.cd[p];
     ctx.font = '11px ' + v('--sans'); ctx.textBaseline = 'middle'; ctx.fillStyle = v('--dim');
@@ -1424,8 +1456,10 @@ body.dashv .heatscroll { flex: none; height: max(520px, 78vh); }
     const css = getComputedStyle(document.documentElement);
     const v = n => css.getPropertyValue(n).trim();
     // 일 · 주 · 월봉은 봉 차트로 그려요 (환율 · 김치 프리미엄은 자료가 없어서 1분 선 그래프만)
-    const hasCandles = !!candleKind(q);
-    document.querySelectorAll('[data-cp]').forEach(b => { if (b.dataset.cp !== '1m') b.disabled = !hasCandles; });
+    const hasCandles = !!candleKind(q), noMinute = q.sec === 'MACRO'; // 지표는 1분 자료가 없어서 일봉부터 보여 줘요
+    document.querySelectorAll('[data-cp]').forEach(b => { b.disabled = b.dataset.cp === '1m' ? noMinute : !hasCandles; });
+    $('cBack').hidden = !noMinute;
+    if (noMinute && chartP === '1m') { chartP = 'D'; document.querySelectorAll('[data-cp]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.cp === 'D'))); document.querySelector('.detail').classList.add('candles'); }
     if (chartP !== '1m' && hasCandles) { drawCandles(q, w, h, v); return; }
     $('cinfo').textContent = chartP !== '1m' ? '이 항목은 일 · 주 · 월 차트가 없어서 1분 그래프를 보여 줘요.' : '';
     const pts = q.hist.map(x => x.p);
