@@ -234,9 +234,9 @@ body.dashv .dash { gap: 6px; }
 <div class="top">
   <span class="brand">TICKR</span>
   <div class="views" role="group" aria-label="화면 전환">
-    <button class="key" type="button" data-view="board" aria-pressed="true">BOARD<small>시세판</small></button>
+    <button class="key" type="button" data-view="dash" aria-pressed="true">DASH<small>대시보드</small></button>
+    <button class="key" type="button" data-view="board" aria-pressed="false">BOARD<small>시세판</small></button>
     <button class="key" type="button" data-view="heatmap" aria-pressed="false">HEATMAP<small>히트맵</small></button>
-    <button class="key" type="button" data-view="dash" aria-pressed="false">DASH<small>대시보드</small></button>
   </div>
   <div class="clocks" id="clocks"></div>
   <div class="srcs" id="srcs"></div>
@@ -276,7 +276,7 @@ body.dashv .dash { gap: 6px; }
 </form>
 <div class="msg" id="msg">행을 클릭하거나 <kbd>↑</kbd><kbd>↓</kbd>로 종목을 고르세요. <kbd>/</kbd>를 누르면 명령줄로 이동해요.</div>
 
-<div class="main" id="main">
+<div class="main" id="main" hidden>
   <div class="board">
     <table id="tbl">
       <thead><tr>
@@ -1685,14 +1685,14 @@ body.dashv .dash { gap: 6px; }
   let view = 'board';
   const heatOn = () => view === 'heatmap' || view === 'dash'; // 히트맵이 화면에 보이는 상태
   function setView(v) {
-    view = v === 'heatmap' || v === 'dash' ? v : 'board';
+    view = v === 'heatmap' || v === 'board' ? v : 'dash'; // 기본 화면은 대시보드
     rtDeclareSoon();
     document.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === view)));
     $('main').hidden = view !== 'board'; $('heatWrap').hidden = !heatOn(); $('dash').hidden = view !== 'dash';
     document.body.classList.toggle('hm', view === 'heatmap');
     document.body.classList.toggle('dashv', view === 'dash');
     tip.hidden = true; tipFor = null;
-    const want = view === 'board' ? '' : '#' + view;
+    const want = view === 'dash' ? '' : '#' + view;
     if (location.hash !== want) { try { history.replaceState(null, '', want || location.pathname + location.search); } catch (_) {} }
     if (view === 'dash') { // 대시보드의 히트맵은 미국 주식 기준이에요
       if (usReady() && hmMode !== 'us') { hmMode = 'us'; document.querySelectorAll('[data-hm]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.hm === 'us'))); }
@@ -1701,7 +1701,7 @@ body.dashv .dash { gap: 6px; }
     if (heatOn()) layoutHeat(); else paintDetail();
   }
   document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
-  const hashView = () => (location.hash === '#heatmap' ? 'heatmap' : location.hash === '#dash' ? 'dash' : 'board');
+  const hashView = () => (location.hash === '#heatmap' ? 'heatmap' : location.hash === '#board' ? 'board' : 'dash');
   window.addEventListener('hashchange', () => setView(hashView()));
   let rz;
   window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => heatOn() ? layoutHeat() : paintDetail()); });
@@ -1800,9 +1800,10 @@ body.dashv .dash { gap: 6px; }
     const raw = cmd.value.trim().toUpperCase().replace(/<?GO>?$/, '').trim().replace(/[\s\/]/g, '');
     cmd.value = '';
     if (!raw) return;
-    if (raw === 'HELP') { say('AAPL · 005930 · 삼성전자 · BTC · ETHUSDT · USDKRW → 상세 보기 · HEAT / BOARD → 화면 전환 · KEY → Finnhub 키 설정 · KR → 한국식 색상 전환'); return; }
+    if (raw === 'HELP') { say('AAPL · 005930 · 삼성전자 · BTC · ETHUSDT · USDKRW → 상세 보기 · DASH / BOARD / HEAT → 화면 전환 · KEY → Finnhub 키 설정 · KR → 한국식 색상 전환'); return; }
     if (raw === 'HEAT' || raw === 'HEATMAP' || raw === 'MAP') { setView('heatmap'); say('히트맵 화면'); return; }
     if (raw === 'BOARD') { setView('board'); say('시세판 화면'); return; }
+    if (raw === 'DASH' || raw === 'DASHBOARD') { setView('dash'); say('대시보드 화면'); return; }
     if (raw === 'KEY') { openSettings(true); return; }
     if (raw === 'KR') { krColors = !krColors; store.set('tickr-colors', krColors ? 'kr' : 'global'); applyColors(); say(krColors ? '상승 빨강 · 하락 파랑' : '상승 초록 · 하락 빨강'); return; }
     const q = findInst(raw);
@@ -1884,7 +1885,7 @@ body.dashv .dash { gap: 6px; }
   initUpbit();
   initBinance();
   initFx();
-  if (hashView() !== 'board') setView(hashView());
+  setView(hashView()); // 주소에 #board 나 #heatmap 이 없으면 대시보드로 시작해요
 })();
 </script>
 </body>
