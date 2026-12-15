@@ -153,24 +153,21 @@ td.t { color: var(--dim); }
 .heatwrap .heatscroll { min-height: 240px; }
 body.hm .foot { display: none; }
 
-/* dashboard: 지표 카드 + 히트맵을 스크롤 없이 한 화면에. 히트맵이 남는 높이를 다 써요 */
-body.dashv { overflow: hidden; }
+/* dashboard: 지표 카드 + 히트맵을 한 화면에. 히트맵이 남는 높이를 다 쓰고,
+   화면이 낮아서 히트맵이 너무 납작해질 때만(최소 높이보다 작아질 때) 세로로 스크롤돼요 */
+body.dashv { height: auto; min-height: 100dvh; }
 body.dashv .foot, body.dashv .dash-sub { display: none; }
 body.dashv .dash { gap: 6px; }
-/* 화면이 좁거나 낮으면 한 화면에 넣기 어려워서, 그때만 세로로 스크롤해요 */
-@media (max-width: 760px), (max-height: 620px) {
-  body.dashv { height: auto; min-height: 100dvh; overflow: auto; }
-  body.dashv .heatwrap { flex: none; }
-  body.dashv .heatscroll { flex: none; height: max(420px, 70vh); }
-}
+body.dashv .heatwrap .heatscroll { min-height: 330px; }
+@media (max-width: 760px) { body.dashv .heatwrap .heatscroll { min-height: max(420px, 70vh); } }
 .dash { display: flex; flex-direction: column; gap: 12px; font-family: var(--sans); }
 .dash-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
 .dash h2 { margin: 0; font: 600 18px var(--sans); color: #fff; }
 .dash h2.dash-sub { font-size: 14px; margin-top: 6px; }
 .dash-head span { color: var(--dim); font: 12px var(--mono); }
 .cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
-@media (max-width: 900px) { .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@media (max-width: 760px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 820px) { .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .card { font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--line); padding: 6px 8px; display: grid; grid-template-columns: minmax(0, 1fr) 70px; column-gap: 6px; row-gap: 3px; align-items: stretch; min-width: 0; }
 .card:hover { border-color: var(--amber); }
@@ -519,6 +516,12 @@ body.dashv .dash { gap: 6px; }
   // ---------- UPBIT ----------
   let upbitCodes = [], upWS = null, upRetry = 0, upPoll = null, upPick = [], upQuiet = false;
   const UP = 'https://api.upbit.com/v1';
+  // 업비트는 웹페이지에서 직접 보내는 조회를 10초에 1번 정도로 제한해요. 그래서 조회는 중계 서버를 거치고,
+  // 중계 서버가 없거나 실패할 때만 직접 물어요. (실시간 웹소켓은 연결 하나라 직접 연결해요)
+  async function upGet(path, ms) {
+    if (krUrl) { try { return await getJSON(krUrl + '/upbit' + path, ms || 10000); } catch (_) {} }
+    return getJSON(UP + path, ms || 10000);
+  }
   const UP_BASIS = '전일 종가(한국시간 오전 9시) 대비';
   function applyUpbit(q, t) {
     upd(q, { last: t.trade_price, prev: t.prev_closing_price, hi: t.high_price, lo: t.low_price, val: t.acc_trade_price_24h }, t.trade_timestamp || t.timestamp);
@@ -539,12 +542,12 @@ body.dashv .dash { gap: 6px; }
   async function initUpbit() {
     if (SRC.upbit.state !== 'live') setSrc('upbit', 'connecting');
     try {
-      const all = await getJSON(UP + '/market/all?isDetails=false');
+      const all = await upGet('/market/all?isDetails=false');
       const krw = all.filter(m => m.market.startsWith('KRW-'));
       const names = Object.fromEntries(krw.map(m => [m.market, m.korean_name]));
       const chunks = [];
       for (let i = 0; i < krw.length; i += 100) chunks.push(krw.slice(i, i + 100).map(m => m.market).join(','));
-      const ticks = (await Promise.all(chunks.map(c => getJSON(UP + '/ticker?markets=' + c)))).flat();
+      const ticks = (await Promise.all(chunks.map(c => upGet('/ticker?markets=' + c)))).flat();
       ticks.sort((a, b) => b.acc_trade_price_24h - a.acc_trade_price_24h);
       const pick = ticks.slice(0, 60);
       for (const s of KIMP_SYMS) { const t = ticks.find(x => x.market === 'KRW-' + s); if (t && !pick.includes(t)) pick.push(t); }
@@ -586,19 +589,19 @@ body.dashv .dash { gap: 6px; }
       if (upQuiet) { upQuiet = false; openUpbitWS(); return; }
       setSrc('upbit', 'poll', '웹소켓 재연결 대기');
       startUpbitPoll();
-      setTimeout(openUpbitWS, Math.min(20000, 1000 * 2 ** upRetry++));
+      setTimeout(openUpbitWS, Math.min(60000, 11000 * 2 ** upRetry++)); // 업비트가 연결 시도도 10초에 1번으로 제한해요
     };
   }
   function startUpbitPoll() {
     if (upPoll) return;
     upPoll = setInterval(async () => {
-      try { for (const t of await getJSON(UP + '/ticker?markets=' + upbitCodes.join(','), 4000)) { hit('upbit'); const q = inst.get('UP-' + t.market); if (q) applyUpbit(q, t); } } catch (_) {}
+      try { for (const t of await upGet('/ticker?markets=' + upbitCodes.join(','), 4000)) { hit('upbit'); const q = inst.get('UP-' + t.market); if (q) applyUpbit(q, t); } } catch (_) {}
     }, 1000);
   }
   function stopUpbitPoll() { clearInterval(upPoll); upPoll = null; }
   async function loadUpbitCandles(q, count) {
     try {
-      const c = await getJSON(`${UP}/candles/minutes/1?market=${q.market}&count=${count}`);
+      const c = await upGet(`/candles/minutes/1?market=${q.market}&count=${count}`);
       seedHist(q, c.map(k => ({ m: Math.floor(Date.parse(k.candle_date_time_utc + 'Z') / 60000), p: k.trade_price })).reverse());
     } catch (_) {}
   }
@@ -1356,9 +1359,9 @@ body.dashv .dash { gap: 6px; }
       else if (kind === 'us') rows = (await krFetch(`/uscandles?symbol=${encodeURIComponent(q.code)}&p=${p}`)).rows;
       else if (kind === 'upbit') {
         const unit = { D: 'days', W: 'weeks', M: 'months' }[p];
-        let list = await getJSON(`${UP}/candles/${unit}?market=${q.market}&count=200`);
+        let list = await upGet(`/candles/${unit}?market=${q.market}&count=200`);
         if (p === 'D' && list.length === 200) { // 200일선을 그리려면 200개로는 모자라서 한 번 더 받아요
-          try { list = list.concat(await getJSON(`${UP}/candles/${unit}?market=${q.market}&count=200&to=${encodeURIComponent(list[list.length - 1].candle_date_time_utc + 'Z')}`)); } catch (_) {}
+          try { list = list.concat(await upGet(`/candles/${unit}?market=${q.market}&count=200&to=${encodeURIComponent(list[list.length - 1].candle_date_time_utc + 'Z')}`)); } catch (_) {}
         }
         const seen = new Set();
         rows = list.map(k => ({ d: k.candle_date_time_kst.slice(0, 10).replace(/-/g, ''), o: k.opening_price, h: k.high_price, l: k.low_price, c: k.trade_price, v: k.candle_acc_trade_volume }))
