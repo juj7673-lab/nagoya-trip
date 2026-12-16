@@ -169,16 +169,17 @@ body.dashv .heatwrap .heatscroll { min-height: 330px; }
 @media (max-width: 1000px) { .cards { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-/* 카드: 차트가 대부분을 차지하고, 값과 등락률은 맨 윗줄에 작게(카드 높이의 약 15%) 넣어요 */
+/* 카드: 차트가 대부분을 차지하고, 값과 등락률은 맨 윗줄의 작은 색 상자(카드 높이의 약 15%)에 넣어요 */
 .card { font: inherit; color: inherit; text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--line); padding: 5px 7px 6px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .card:hover { border-color: var(--amber); }
 .card h3 { display: flex; align-items: baseline; gap: 6px; margin: 0; min-width: 0; font: 600 11px/1.2 var(--sans); color: #fff; }
 .card h3 .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card .box { flex: none; white-space: nowrap; font: 10px/1.2 var(--mono); color: var(--fg); }
+.card h3 { align-items: center; }
+.card .box { flex: none; white-space: nowrap; font: 10px/1.2 var(--mono); padding: 1px 5px; background: #232b32; color: var(--fg); }
 .card .box b { font-weight: 600; }
 .card .box span { margin-left: 4px; }
-.card .box.up { color: var(--up); }
-.card .box.down { color: var(--down); }
+.card .box.up { background: var(--up); color: #06100b; }
+.card .box.down { background: var(--down); color: #14060a; }
 .card svg { width: 100%; height: 54px; display: block; }
 @media (max-width: 600px) { #hDesc { display: none; } .scale span { width: 38px; } }
 .h-sec { position: absolute; background: #12181c; }
